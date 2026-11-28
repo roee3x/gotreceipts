@@ -62,6 +62,22 @@ test('any other command gets no answer at all, so Claude Code goes on as it woul
   }
 });
 
+test('a command with a word that every object answers to is let through like any other', (t) => {
+  const repo = tempRepo(t);
+  // A search for the word "constructor" is the usual case. The hook once ended with an error on it.
+  for (const command of ['grep -rn constructor src', 'echo __proto__ x']) {
+    const result = hook(repo, call(command));
+    assert.equal(result.status, 0, `${command}: ${result.stderr}`);
+    assert.equal(result.stdout, '', command);
+    assert.equal(result.stderr, '', command);
+  }
+
+  // What is forbidden stays forbidden next to such a word.
+  const merge = hook(repo, call('grep -rn constructor src && gh pr merge 12'));
+  assert.equal(merge.status, 0, merge.stderr);
+  assert.equal(decision(merge.stdout)['permissionDecision'], 'deny');
+});
+
 test('input it cannot read is let through, with a note: this hook is early feedback, not the checkpoint', (t) => {
   const repo = tempRepo(t);
   for (const input of ['', 'not json', '{}', '[]', JSON.stringify({ tool_name: 'Read', tool_input: { pattern: '*.ts' } })]) {

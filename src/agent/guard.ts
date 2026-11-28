@@ -178,22 +178,28 @@ const RULES: readonly Rule[] = [
   },
 ];
 
-/** The shells that take a whole command line as one word, and the option that introduces it. */
-const NESTED: Readonly<Record<string, readonly string[]>> = {
-  sh: ['-c'],
-  bash: ['-c'],
-  zsh: ['-c'],
-  dash: ['-c'],
-  pwsh: ['-c', '-command'],
-  powershell: ['-c', '-command'],
-  cmd: ['/c', '/k'],
-};
+/**
+ * The shells that take a whole command line as one word, and the option that introduces it.
+ *
+ * It is a Map and not a plain object, because it is looked up by a word of the shell line. A
+ * plain object also answers to the names every object inherits, such as "constructor", and
+ * would take such a word for a shell.
+ */
+const NESTED: ReadonlyMap<string, readonly string[]> = new Map([
+  ['sh', ['-c']],
+  ['bash', ['-c']],
+  ['zsh', ['-c']],
+  ['dash', ['-c']],
+  ['pwsh', ['-c', '-command']],
+  ['powershell', ['-c', '-command']],
+  ['cmd', ['/c', '/k']],
+]);
 /** How many shells inside shells are looked into. */
 const DEEPEST = 3;
 
 /** The command line a shell is given to run, when `word` starts such a shell: bash -c "...". */
 function lineGivenToAShell(word: string, rest: readonly string[]): string | undefined {
-  const options = NESTED[programName(word)];
+  const options = NESTED.get(programName(word));
   if (options === undefined) return undefined;
   const at = rest.findIndex((each) => options.includes(each.toLowerCase()));
   // After the option, the rest is the command line: one quoted word for a Unix shell, several for the others.
