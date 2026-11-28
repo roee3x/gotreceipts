@@ -1,45 +1,49 @@
-// The one pure step of the audit: cutting the branch's own line of commits into entries.
-// An entry is one thing that moved the branch: a merge, or a push of one or more commits.
+// The one pure step of the audit: finding the move a branch made, on its own line of commits.
+// An entry is one move: from the commit the branch pointed to before, to its newest commit.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { entriesOf, type Step } from '../src/audit/entries.ts';
+import { entryOf } from '../src/audit/entries.ts';
 
-/** A commit on the branch's own line. The names stand in for commit ids. */
-function step(commit: string, ...parents: string[]): Step {
-  return { commit, parents };
+/** A history: each commit with its parents, the first parent first. The names stand in for commit ids. */
+function history(...commits: readonly (readonly [string, ...string[]])[]): Map<string, string[]> {
+  return new Map(commits.map(([commit, ...parents]) => [commit, parents]));
 }
 
-test('a merge commit is one entry, and what entered is the commit that was merged in', () => {
-  assert.deepEqual(entriesOf([step('m2', 'm1', 'x2'), step('m1', 'base', 'x1')]), [
-    { kind: 'merge', on: 'm2', before: 'm1', entered: 'x2', commits: 1 },
-    { kind: 'merge', on: 'm1', before: 'base', entered: 'x1', commits: 1 },
-  ]);
+test('without a commit to start from, the move is the newest commit alone', () => {
+  assert.deepEqual(entryOf(history(['c3', 'c2']), 'c3', undefined), { on: 'c3', parents: ['c2'], before: 'c2', commits: 1 });
 });
 
-test('commits pushed straight onto the branch count as one push, and what entered is the newest of them', () => {
-  assert.deepEqual(entriesOf([step('c3', 'c2'), step('c2', 'c1'), step('c1', 'base')]), [
-    { kind: 'push', on: 'c3', before: 'base', entered: 'c3', commits: 3 },
-  ]);
+test('a merge keeps both of its parents, and the branch pointed to the first one before', () => {
+  assert.deepEqual(entryOf(history(['m', 'base', 'x']), 'm', undefined), { on: 'm', parents: ['base', 'x'], before: 'base', commits: 1 });
+  assert.deepEqual(entryOf(history(['m', 'base', 'x', 'y']), 'm', undefined), { on: 'm', parents: ['base', 'x', 'y'], before: 'base', commits: 1 });
 });
 
-test('a merge between two pushes keeps them apart', () => {
-  assert.deepEqual(entriesOf([step('c2', 'm'), step('m', 'c1', 'x'), step('c1', 'base')]), [
-    { kind: 'push', on: 'c2', before: 'm', entered: 'c2', commits: 1 },
-    { kind: 'merge', on: 'm', before: 'c1', entered: 'x', commits: 1 },
-    { kind: 'push', on: 'c1', before: 'base', entered: 'c1', commits: 1 },
-  ]);
+test('the first commit of a history has nothing before it', () => {
+  assert.deepEqual(entryOf(history(['root']), 'root', undefined), { on: 'root', parents: [], before: undefined, commits: 1 });
 });
 
-test('a push that reaches the first commit of the history has nothing before it', () => {
-  assert.deepEqual(entriesOf([step('c2', 'root'), step('root')]), [{ kind: 'push', on: 'c2', before: undefined, entered: 'c2', commits: 2 }]);
+test('with a commit to start from, the move is every commit of the own line after it', () => {
+  // The listing holds what came after "base", as git gives it.
+  const pushed = history(['c3', 'c2'], ['c2', 'c1'], ['c1', 'base']);
+  assert.deepEqual(entryOf(pushed, 'c3', 'base'), { on: 'c3', parents: ['c2'], before: 'base', commits: 3 });
+  assert.deepEqual(entryOf(pushed, 'c3', 'c2'), { on: 'c3', parents: ['c2'], before: 'c2', commits: 1 });
 });
 
-test('a merge of more than two lines of history is its own kind: nobody can say which commit entered', () => {
-  assert.deepEqual(entriesOf([step('m', 'base', 'x', 'y')]), [{ kind: 'many-parents', on: 'm', before: 'base', entered: 'm', commits: 1 }]);
+test('what came in from the side is not counted: only the first parents are walked', () => {
+  // Two merges after "base". The commits x1, x2 and y came in from the side.
+  const merged = history(['m2', 'm1', 'y'], ['y', 'base'], ['m1', 'base', 'x2'], ['x2', 'x1'], ['x1', 'base']);
+  assert.deepEqual(entryOf(merged, 'm2', 'base'), { on: 'm2', parents: ['m1', 'y'], before: 'base', commits: 2 });
 });
 
-test('nothing on the line is no entry', () => {
-  assert.deepEqual(entriesOf([]), []);
+test('a branch that did not move has an entry of no commits', () => {
+  assert.deepEqual(entryOf(history(), 'c3', 'c3'), { on: 'c3', parents: [], before: 'c3', commits: 0 });
+});
+
+test('a commit that is not on the own line gives no answer', () => {
+  // "x" came in from the side, through the merge "m". Git does not list what "x" already holds, so "base" is missing.
+  assert.equal(entryOf(history(['m', 'base', 'x']), 'm', 'x'), undefined);
+  // The walk reaches the first commit of the history and never meets it.
+  assert.equal(entryOf(history(['c2', 'root'], ['root']), 'c2', 'elsewhere'), undefined);
 });

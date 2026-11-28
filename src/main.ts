@@ -31,7 +31,7 @@ interface Command {
  */
 const COMMANDS: readonly Command[] = [
   { name: 'approve', summary: 'Sign an approval of one commit into one branch. For a person, not an agent', run: approveCommand },
-  { name: 'audit', summary: 'Look back at what entered a branch, and say whether each entry had its record', run: auditCommand },
+  { name: 'audit', summary: 'Look back at what last entered a branch, and say whether it had its record', run: auditCommand },
   { name: 'doctor', summary: 'Report what is enforced in this clone, and what is not', run: doctorCommand },
   { name: 'fetch', summary: 'Get the records and approvals the remote holds for a commit', run: fetchCommand },
   { name: 'gate', summary: 'Run the checks of a gate level on the current commit', run: gateCommand },

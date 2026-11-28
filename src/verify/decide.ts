@@ -14,7 +14,9 @@ export type RecordProblem =
 
 /** One record that was looked at, and why it does not count. */
 export interface Looked {
-  /** Which record it is: "G1 record, passed 2.0 hours ago". */
+  /** The record itself, for a caller that describes it in words of its own. */
+  readonly record: GateRecord;
+  /** Which record it is, as of the time that was asked for: "G1 record, passed 2.0 hours ago". */
   readonly about: string;
   /** The reason as a code, for a caller that says it in words of its own. */
   readonly problem: RecordProblem;
@@ -133,7 +135,7 @@ export function decide(input: DecideInput): Decision {
   const judged = newestFirst.map((record) => ({ record, problem: problemWith(record, input) }));
   const candidate = judged.find((each) => each.problem === undefined)?.record;
   if (candidate === undefined) {
-    const looked = judged.flatMap(({ record, problem }) => (problem === undefined ? [] : [{ about: describe(record, now), ...problem }]));
+    const looked = judged.flatMap(({ record, problem }) => (problem === undefined ? [] : [{ record, about: describe(record, now), ...problem }]));
     return refused(`no record of this commit satisfies level ${requiredLevel}`, looked);
   }
 
@@ -141,8 +143,8 @@ export function decide(input: DecideInput): Decision {
   const newerFailure = newestFirst.find((record) => finishedAt(record) > finishedAt(candidate) && cancels(record, input));
   if (newerFailure !== undefined) {
     return refused(`the newest run that matters for level ${requiredLevel} failed`, [
-      { about: describe(candidate, now), problem: 'failed-since', sentence: 'a newer run failed after it' },
-      { about: describe(newerFailure, now), problem: 'failed', sentence: newerFailure.reason },
+      { record: candidate, about: describe(candidate, now), problem: 'failed-since', sentence: 'a newer run failed after it' },
+      { record: newerFailure, about: describe(newerFailure, now), problem: 'failed', sentence: newerFailure.reason },
     ]);
   }
 
