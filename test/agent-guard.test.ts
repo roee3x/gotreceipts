@@ -150,6 +150,23 @@ test('reading about "approve" is not stopped, and neither is the word in another
   assert.match(message, /do not make or use a key for it/);
 });
 
+test('a word that every object answers to is a plain word, and not a shell', () => {
+  // The shells are looked up by the word. A plain object also answers to "constructor" and "__proto__".
+  for (const line of [
+    'grep -rn constructor src',
+    'ls constructor',
+    'echo __proto__ x',
+    'constructor -c "gh pr view 5"',
+    '__proto__ -c x',
+  ]) {
+    assert.equal(forbiddenCommand(line), undefined, line);
+  }
+
+  // What is forbidden stays forbidden next to such a word.
+  assert.equal(forbiddenCommand('grep -rn constructor src && gh pr merge 5'), 'gh-pr-merge');
+  assert.equal(forbiddenCommand('echo __proto__ x; git push --no-verify'), 'push-no-verify');
+});
+
 test('when in doubt it stops: the words of a merge outside quotes are enough', () => {
   // Nothing would be merged here. The hook cannot know that, and a refusal with a clear message costs little.
   assert.equal(forbiddenCommand('echo gh pr merge 5'), 'gh-pr-merge');
