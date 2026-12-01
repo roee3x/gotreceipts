@@ -208,9 +208,26 @@ The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the 
 | G1 | Pack the package, install it in an empty folder, run it, and set up a repository with it | In CI and locally |
 | G2 | The private-word check | Locally only: the word list is private, so it is not in this repository |
 
-## Run it from source
+## Install
 
 It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`).
+
+```
+npm install -g gotreceipts
+gotreceipts --help
+```
+
+To use it on a repository of your own, add a `gotreceipts.json` at its top, and run this in it:
+
+```
+gotreceipts install
+gotreceipts doctor
+```
+
+- `install` puts the hooks and the skill into that clone. `doctor` shows what is enforced there now.
+- Install it as above, and do not run it through `npx`. The hooks call the tool at the place where it is installed, and a copy that `npx` keeps for a while can disappear.
+
+## Run it from source
 
 ```
 git clone https://github.com/roee3x/gotreceipts.git
@@ -218,12 +235,6 @@ cd gotreceipts
 npm ci
 npm run build
 node dist/cli.js --help
-```
-
-To try it on a repository of your own, add a `gotreceipts.json` there, and run this in it:
-
-```
-node <the folder you cloned into>/dist/cli.js install
 ```
 
 ## What comes next
