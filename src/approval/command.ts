@@ -8,6 +8,7 @@ import { approvalLines, countedRecord, policyLines, policyWords } from '../door/
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { differingFiles, git, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
+import { newestOfEachKind, runsOfCommit, startFailedJobsAgain } from '../merge/github.ts';
 import { pullRequestNow, pullRequestNumber, targetOf, whyNotOpen } from '../merge/target.ts';
 import { commitAskedFor, readOptions } from '../options.ts';
 import { knownTarget, type PolicySource, type Target } from '../policy/committed.ts';
@@ -57,6 +58,9 @@ export const APPROVE_USAGE = [
   '',
   'The approval is kept in this clone. When that policy says "travel": true, it is also sent',
   'to the remote, so that another clone and CI can check it. Else "gotreceipts send" does that.',
+  '',
+  'With --pr, once the approval is on the remote, GitHub is asked to start the failed runs of',
+  'the checks of that commit again. A check there that waited for the approval can then pass.',
   '',
   'To make a key, once:   ssh-keygen -t ed25519 -f ~/.ssh/gotreceipts_approval',
   'Give it a passphrase. A key without one can be used by anything that runs on your machine.',
@@ -226,6 +230,53 @@ function sendOn(root: string, subject: Subject): { readonly line: string; readon
   return { line: sent.kind === 'sent' ? `sent to ${remote.name}: ${countOf(sent.sent)}` : `${remote.name} already holds it` };
 }
 
+// --- 6. the checks on GitHub ---
+
+/** How a run is started again by hand. */
+const BY_HAND = '"Re-run failed jobs", on the page of the pull request';
+
+function runsCounted(count: number, kind: '' | 'failed '): string {
+  return `${count} ${kind}${count === 1 ? 'run' : 'runs'} of the checks of this commit`;
+}
+
+/**
+ * A check on GitHub that asks for this approval failed as long as the approval was missing,
+ * and sending the approval starts nothing there. So the failed runs of the commit are started
+ * again, now that the remote holds it. A run that is still going cannot be started again.
+ * Only the newest run of each kind is looked at: an older one no longer decides anything.
+ *
+ * Nothing here changes the approval: it is signed, kept and sent. The lines only say what
+ * was done on GitHub, and what is left to do by hand.
+ */
+function startChecksAgain(root: string, commit: string): string[] {
+  const listed = runsOfCommit(root, commit);
+  if (!listed.ok) {
+    return [`on GitHub: the runs of the checks could not be listed: ${listed.error}`, `    If a check there waits for this approval: ${BY_HAND}`];
+  }
+  const counting = newestOfEachKind(listed.value);
+  const failed = counting.filter((run) => run.status === 'completed' && run.conclusion === 'failure');
+  const going = counting.filter((run) => run.status !== 'completed');
+
+  const lines: string[] = [];
+  let started = 0;
+  for (const run of failed) {
+    const again = startFailedJobsAgain(root, run.id);
+    if (again.ok) started += 1;
+    else lines.push(`on GitHub: a failed run of the checks could not be started again: ${again.error}`, `    By hand: ${BY_HAND}`);
+  }
+  if (started > 0) lines.unshift(`on GitHub: ${runsCounted(started, 'failed ')} ${started === 1 ? 'was' : 'were'} started again`);
+
+  if (going.length > 0) {
+    const one = going.length === 1;
+    lines.push(
+      `on GitHub: ${runsCounted(going.length, '')} ${one ? 'is' : 'are'} still going, and cannot be started again before ${one ? 'it ends' : 'they end'}`,
+      `    If ${one ? 'it' : 'one'} then fails for the lack of this approval: ${BY_HAND}`,
+    );
+  }
+  if (lines.length === 0) lines.push('on GitHub: no failed run of the checks of this commit was found, so nothing was started again');
+  return lines;
+}
+
 export async function approveCommand(args: readonly string[], io: Io): Promise<ExitCode> {
   const start = readOptions({ command: 'approve', usage: APPROVE_USAGE, values: ['for', 'pr', 'key'], positionals: true }, args, io);
   if (start.done) return start.code;
@@ -296,6 +347,12 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
   //    approval stands either way: it is signed and kept.
   const sending = policy.travel === true ? sendOn(root, subject) : undefined;
   say(sending?.line ?? `it stays in this clone. To let another clone or CI see it: gotreceipts send ${shortCommit}`);
+
+  // 8. For a pull request whose approval is now on the remote: the checks on GitHub that
+  //    failed while it was missing are started again.
+  if (options.pr !== undefined && sending !== undefined && sending.notSent === undefined) {
+    for (const line of startChecksAgain(root, commit)) say(line);
+  }
 
   io.out(`VERDICT: APPROVED (commit ${shortCommit} into "${branch}", by ${signing.signer})`);
   if (sending?.notSent !== undefined) {
