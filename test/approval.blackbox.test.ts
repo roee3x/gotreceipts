@@ -4,14 +4,14 @@
 // The keys are made for each test, have no passphrase, and are removed with the test.
 
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { checkSignature } from '../src/approval/ssh.ts';
 import { approvalText, newApproval } from '../src/approval/statement.ts';
 import { gatedCommit, ownerPolicy, served, tryPush, type Served } from './helpers/scene.ts';
-import { gitIn, lastLine, plantApproval, runCli, testKey, writeIn, type TestKey } from './helpers/temp-repo.ts';
+import { gitIn, lastLine, plantApproval, runCli, tempFolder, testKey, writeIn, type TestKey } from './helpers/temp-repo.ts';
 
 /**
  * The shared policy with an owner: main asks for an approval of every commit, develop does
@@ -462,6 +462,41 @@ test('what "approve" cannot do, it says, and signs nothing', (t) => {
   const help = runCli(s.repo, ['approve', '--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^Usage: gotreceipts approve \[commit\] --for <branch> \[options\]/);
+});
+
+test('the help and the "no key" message name the key file by its whole path, in a command that works as it is typed', (t) => {
+  const s = scene(t);
+  gatedCommit(s.repo);
+
+  // Node reads the home folder from HOME on Linux and macOS and from USERPROFILE on Windows.
+  const inHome = (home: string): Record<string, string> => ({ HOME: home, USERPROFILE: home });
+  const home = tempFolder(t, 'home');
+  const key = join(home, '.ssh', 'gotreceipts_approval');
+
+  const help = runCli(s.repo, ['approve', '--help'], inHome(home));
+  assert.equal(help.status, 0);
+  assert.ok(help.stdout.includes(`Default: ${key}\n`), help.stdout);
+  assert.ok(help.stdout.includes(`\n  ssh-keygen -t ed25519 -C gotreceipts -f ${key}\n`), help.stdout);
+  // "~" means the home folder only in some shells. PowerShell on Windows hands it to ssh-keygen as it is.
+  assert.doesNotMatch(help.stdout, /~[\\/]\.ssh/);
+
+  const noKey = runCli(s.repo, ['approve', '--for', 'main'], inHome(home), 'approve\n');
+  assert.equal(noKey.status, 2, noKey.stdout + noKey.stderr);
+  assert.ok(noKey.stderr.includes(`CANNOT RUN: there is no approval key at ${key}\n`), noKey.stderr);
+  assert.ok(noKey.stderr.includes(`\nTo make one: ssh-keygen -t ed25519 -C gotreceipts -f ${key}\n`), noKey.stderr);
+  assert.ok(noKey.stderr.includes('\nTo sign with another key: --key <file>\n'), noKey.stderr);
+  assert.doesNotMatch(noKey.stderr, /~[\\/]\.ssh/);
+  assert.doesNotMatch(noKey.stdout, /VERDICT/);
+
+  // A home folder with a space in its name: the path goes in quotes, or the command would break in two.
+  const spaced = join(tempFolder(t, 'home'), 'first last');
+  mkdirSync(spaced);
+  const spacedHelp = runCli(s.repo, ['approve', '--help'], inHome(spaced));
+  assert.equal(spacedHelp.status, 0);
+  assert.ok(
+    spacedHelp.stdout.includes(`\n  ssh-keygen -t ed25519 -C gotreceipts -f "${join(spaced, '.ssh', 'gotreceipts_approval')}"\n`),
+    spacedHelp.stdout,
+  );
 });
 
 // --- when the signature cannot be checked ---

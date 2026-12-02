@@ -580,6 +580,12 @@ function approveByNumber(s: Scene, owner: TestKey): ReturnType<typeof runCli> {
 /** How a run is started again by hand, as the tool says it. */
 const BY_HAND = '"Re-run failed jobs", on the page of the pull request';
 
+/**
+ * What the tool says when GitHub lists no failed run. GitHub's list can be behind, so the
+ * way by hand is named here too.
+ */
+const NOTHING_FAILED = `\n  on GitHub: no failed run of the checks of this commit was found, so nothing was started again\n      If a check there still waits for this approval: ${BY_HAND}\n`;
+
 test('with "travel", "approve --pr" starts the failed runs of the checks on GitHub again, after the approval is on the remote', (t) => {
   const owner = testKey(t);
   const s = scene(t, 'main', true, travelPolicy(owner));
@@ -650,7 +656,7 @@ test('of several runs of one kind, only the newest counts: an older failed run i
   });
   const passed = approveByNumber(s, owner);
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
-  assert.match(passed.stdout, /\n {2}on GitHub: no failed run of the checks of this commit was found, so nothing was started again\n/);
+  assert.ok(passed.stdout.includes(NOTHING_FAILED), passed.stdout);
   assert.deepEqual(reruns(), [['run', 'rerun', '505', '--failed']]);
 });
 
@@ -686,7 +692,7 @@ test('when no run of the checks failed, "approve --pr" starts nothing again, and
 
   const approved = approveByNumber(s, owner);
   assert.equal(approved.status, 0, approved.stdout + approved.stderr);
-  assert.match(approved.stdout, /\n {2}on GitHub: no failed run of the checks of this commit was found, so nothing was started again\n/);
+  assert.ok(approved.stdout.includes(NOTHING_FAILED), approved.stdout);
   assert.deepEqual(
     runRequests(s).filter((request) => request[1] === 'rerun'),
     [],
