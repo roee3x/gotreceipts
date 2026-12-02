@@ -38,11 +38,19 @@
     }
   ],
   "tiers": [
-    { "branch": "main", "level": "G2" },
+    { "branch": "main", "level": "G2", "needsApproval": true },
     { "branch": "develop", "level": "G2" },
     { "branch": "version/*", "level": "G1" },
     { "branch": "feature/*", "level": "G0" },
     { "branch": "bug/*", "level": "G0" }
   ],
-  "record": { "maxAgeHours": 24 }
+  "record": { "maxAgeHours": 24 },
+  "protected": [".github/workflows", "scripts", ".npmrc", "package.json"],
+  "approval": {
+    "signers": [
+      { "name": "roee3x", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF/CRoZy2Eddm3Ui1raKduyy3IPK6KUjGt5BSd7/xdGY" }
+    ],
+    "maxAgeHours": 24
+  },
+  "travel": true
 }
