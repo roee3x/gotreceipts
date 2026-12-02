@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "tool": {
+    "name": "gotreceipts",
+    "version": "0.2.0"
+  },
+  "commit": "f4e6f522d15539a25460e4db8c69e953a599d9be",
+  "tree": "df73ae67028d5329a40ea9842e2acadab5136f10",
+  "branch": "feature/self-lock-policy",
+  "level": "G1",
+  "policyId": "sha256:450e9b7fa9988e354349d876f7d9f785eda674c5ffb10c7bd0694362979b18ad",
+  "result": "pass",
+  "reason": "all 4 checks passed",
+  "startedAt": "2026-12-02T16:56:15.913Z",
+  "finishedAt": "2026-12-02T16:58:51.151Z",
+  "checks": [
+    {
+      "name": "types",
+      "command": "npm run check",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 915,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 1861,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "tests",
+      "command": "npm test",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 140797,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "package",
+      "command": "npm run smoke",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 11663,
+      "reason": "exit code 0"
+    }
+  ],
+  "platform": {
+    "os": "win32",
+    "arch": "x64",
+    "node": "v24.13.0"
+  }
+}
