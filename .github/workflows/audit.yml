@@ -1,0 +1,54 @@
+name: Audit
+
+# Runs after every push to main, develop or a version branch. Nobody pushes to these
+# branches by hand, so a push here is a pull request that was merged.
+#
+# It asks, afterwards, what the doors ask before: did the commit that entered have its
+# record, and its signed approval where the policy asked for one? It stops nothing,
+# because the merge has already happened. A merge that went around the tool, for example
+# through the merge button on GitHub, turns this run red.
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'version/**'
+
+# The workflow can read the code and nothing else.
+permissions:
+  contents: read
+
+# No "concurrency" here, on purpose: every push keeps its own run, so no entry is skipped.
+
+jobs:
+  audit:
+    name: Audit (what entered ${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The whole history, because the audit looks at the commits that came in.
+      - name: Check out the code, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install the locked dependencies
+        run: npm ci
+
+      - name: Build the tool
+        run: npm run build
+
+      # "before" is the commit the branch pointed to before this push. The audit judges
+      # the move from there to here, by the policy the branch held before.
+      - name: Audit what entered the branch
+        env:
+          BRANCH: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+        run: node dist/cli.js audit "$BRANCH" --since "$BEFORE"

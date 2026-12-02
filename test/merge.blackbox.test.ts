@@ -49,6 +49,8 @@ interface Scene {
   readonly env: Record<string, string>;
   /** Changes what the stand-in knows, as if something happened on GitHub. */
   change(update: (state: Record<string, any>) => void): void;
+  /** What the stand-in knows now. */
+  state(): Record<string, any>;
   /** Every request the stand-in got, as lists of arguments. */
   requests(): string[][];
   mergeRequests(): string[][];
@@ -101,6 +103,7 @@ function scene(t: TestContext, base = 'main', withPolicy = true, policy: unknown
       update(current);
       writeFileSync(statePath, JSON.stringify(current, null, 2));
     },
+    state: () => JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, any>,
     requests,
     mergeRequests: () => requests().filter((request) => request[1] === 'merge'),
   };
@@ -541,4 +544,232 @@ test('with "travel", a merge whose record cannot be sent still happens, and says
   );
   assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${s.head.slice(0, 7)} into main)`);
   assert.equal(receiptsOnRemote(s.remote, s.head), '');
+});
+
+// --- after an approval, the checks on GitHub ---
+//
+// A check on GitHub that asks for the approval fails as long as the approval is not there.
+// Sending the approval starts nothing on GitHub by itself. So "approve --pr" asks GitHub to
+// start the failed runs of that commit again.
+
+/** The workflow that runs for a pull request, and the one that runs for a push, by invented numbers. */
+const FOR_PULL_REQUEST = { workflowDatabaseId: 11, event: 'pull_request' };
+const FOR_PUSH = { workflowDatabaseId: 12, event: 'push' };
+
+/**
+ * One run of the checks of the head commit, as the stand-in knows it. A higher number is a
+ * newer run: it is made that many minutes after ten o'clock.
+ */
+function checksRun(databaseId: number, status: string, conclusion: string, kind = FOR_PULL_REQUEST): Record<string, unknown> {
+  const minutes = String(databaseId % 60).padStart(2, '0');
+  return { databaseId, status, conclusion, ...kind, createdAt: `2026-01-31T10:${minutes}:00Z` };
+}
+
+/** The fields of a run the tool asks GitHub for. */
+const RUN_FIELDS = 'databaseId,status,conclusion,workflowDatabaseId,event,createdAt';
+
+/** What the tool asked GitHub about the runs of the checks. */
+function runRequests(s: Scene): string[][] {
+  return s.requests().filter((request) => request[0] === 'run');
+}
+
+function approveByNumber(s: Scene, owner: TestKey): ReturnType<typeof runCli> {
+  return runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+}
+
+/** How a run is started again by hand, as the tool says it. */
+const BY_HAND = '"Re-run failed jobs", on the page of the pull request';
+
+test('with "travel", "approve --pr" starts the failed runs of the checks on GitHub again, after the approval is on the remote', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  // The run for the pull request failed, as it does while the approval is missing. The run for the push passed.
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure'), checksRun(502, 'completed', 'success', FOR_PUSH)];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(
+    approved.stdout,
+    /\n {2}sent to origin: 1 record and 1 approval\n {2}on GitHub: 1 failed run of the checks of this commit was started again\n/,
+  );
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`);
+
+  // Only the failed run was started again.
+  assert.deepEqual(runRequests(s), [
+    ['run', 'list', '--commit', s.head, '--limit', '100', '--json', RUN_FIELDS],
+    ['run', 'rerun', '501', '--failed'],
+  ]);
+  // And when it was, the remote already held the approval. A run that starts earlier would fail again.
+  const restarted = (s.state()['runs'] as Record<string, any>[]).find((run) => run['databaseId'] === 501);
+  assert.deepEqual(restarted?.['remoteHeldThen'], ['approvals/main.json', 'approvals/main.json.sig', 'records/G1.json']);
+});
+
+test('"approve --pr" counts the failed runs it started again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  // Two runs of different kinds: one for the pull request, one for the push of the same commit.
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure'), checksRun(503, 'completed', 'failure', FOR_PUSH)];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}on GitHub: 2 failed runs of the checks of this commit were started again\n/);
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [
+      ['run', 'rerun', '501', '--failed'],
+      ['run', 'rerun', '503', '--failed'],
+    ],
+  );
+});
+
+test('of several runs of one kind, only the newest counts: an older failed run is not started again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  const reruns = (): string[][] => runRequests(s).filter((request) => request[1] === 'rerun');
+
+  // The pull request was closed and opened again: two failed runs of the same kind. GitHub
+  // lists the newest first.
+  s.change((state) => {
+    state['runs'] = [checksRun(505, 'completed', 'failure'), checksRun(501, 'completed', 'failure')];
+  });
+  const twice = approveByNumber(s, owner);
+  assert.equal(twice.status, 0, twice.stdout + twice.stderr);
+  assert.match(twice.stdout, /\n {2}on GitHub: 1 failed run of the checks of this commit was started again\n/);
+  assert.deepEqual(reruns(), [['run', 'rerun', '505', '--failed']]);
+
+  // The newest run of that kind passed. The older failed one decides nothing any more.
+  s.change((state) => {
+    state['runs'] = [checksRun(507, 'completed', 'success'), checksRun(501, 'completed', 'failure')];
+  });
+  const passed = approveByNumber(s, owner);
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  assert.match(passed.stdout, /\n {2}on GitHub: no failed run of the checks of this commit was found, so nothing was started again\n/);
+  assert.deepEqual(reruns(), [['run', 'rerun', '505', '--failed']]);
+});
+
+test('a run of the checks that is still going is left alone, and "approve --pr" says what to do if it fails', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'in_progress', '')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(
+    approved.stdout.includes(
+      `\n  on GitHub: 1 run of the checks of this commit is still going, and cannot be started again before it ends\n      If it then fails for the lack of this approval: ${BY_HAND}\n`,
+    ),
+    approved.stdout,
+  );
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [],
+  );
+});
+
+test('when no run of the checks failed, "approve --pr" starts nothing again, and says so', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(502, 'completed', 'success')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}on GitHub: no failed run of the checks of this commit was found, so nothing was started again\n/);
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [],
+  );
+});
+
+test('the approval stands when GitHub cannot list the runs of the checks, or refuses to start one again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  const verdict = `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`;
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  s.change((state) => {
+    state['failRunList'] = 'HTTP 503: the service is not available';
+  });
+  const notListed = approveByNumber(s, owner);
+  assert.equal(notListed.status, 0, notListed.stdout + notListed.stderr);
+  assert.ok(
+    notListed.stdout.includes(
+      `\n  on GitHub: the runs of the checks could not be listed: HTTP 503: the service is not available\n      If a check there waits for this approval: ${BY_HAND}\n`,
+    ),
+    notListed.stdout,
+  );
+  assert.equal(lastLine(notListed.stdout), verdict);
+
+  s.change((state) => {
+    delete state['failRunList'];
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+    state['refuseRerun'] = 'run 501 cannot be rerun, its workflow file may be broken';
+  });
+  const notStarted = approveByNumber(s, owner);
+  assert.equal(notStarted.status, 0, notStarted.stdout + notStarted.stderr);
+  assert.ok(
+    notStarted.stdout.includes(
+      `\n  on GitHub: a failed run of the checks could not be started again: run 501 cannot be rerun, its workflow file may be broken\n      By hand: ${BY_HAND}\n`,
+    ),
+    notStarted.stdout,
+  );
+  assert.equal(lastLine(notStarted.stdout), verdict);
+});
+
+test('without "travel", "approve --pr" asks GitHub nothing about the checks: the approval is not on the remote', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.doesNotMatch(approved.stdout, /on GitHub:/);
+  assert.deepEqual(runRequests(s), []);
+});
+
+test('an approval that names a commit, and no pull request, asks GitHub nothing', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+  });
+
+  const approved = runCli(s.repo, ['approve', '--for', 'main', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}sent to origin: 1 record and 1 approval\n/);
+  assert.doesNotMatch(approved.stdout, /on GitHub:/);
+  assert.deepEqual(s.requests(), []);
+});
+
+test('with "travel", an approval that could not be sent starts nothing on GitHub again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  const hook = writeIn(s.remote, 'hooks/update', '#!/bin/sh\ncase "$1" in\n  refs/gotreceipts/*) echo "that name is not allowed here" >&2; exit 1 ;;\nesac\nexit 0\n');
+  chmodSync(hook, 0o755);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}NOT SENT to the remote: /);
+  assert.doesNotMatch(approved.stdout, /on GitHub:/);
+  assert.deepEqual(runRequests(s), []);
 });
