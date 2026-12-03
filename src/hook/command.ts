@@ -10,10 +10,13 @@ export const HOOK_USAGE = [
   '',
   'Hooks:',
   '  pre-push      Called by git before a push. Refuses the push when a commit that would enter',
-  '                a branch with a gate level has no valid record at that level.',
-  '  claude-code   Called by Claude Code before it runs a shell command. Stops the few commands',
-  '                that go around the gate, such as a bare "gh pr merge", and names the command',
-  '                to use instead.',
+  '                a branch with a gate level has no valid record at that level, or lacks an',
+  '                approval it needs. When the policy says "travel": true, it also sends the',
+  '                records of what it let through to the remote.',
+  '  claude-code   Called by Claude Code before it runs a shell command or edits a file. Stops',
+  '                the few commands that go around the gate, such as a bare "gh pr merge", and',
+  '                names the command to use instead. Before an edit of a protected file, it',
+  '                has Claude Code ask the user.',
   '',
   'The git hook blocks when it cannot check: "could not run" is never a pass.',
   'The agent hook is early feedback and lets a call through when it cannot read it.',
@@ -31,24 +34,29 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** A hook: what it is given on its input, and the words that came after its name. */
+type Hook = (input: string, io: Io, more: readonly string[]) => ExitCode;
+
+const HOOKS: ReadonlyMap<string, Hook> = new Map<string, Hook>([
+  // Git also passes the name and the address of the remote. The decision does not depend on
+  // them. The name is only used afterwards, to send the records of what was let through.
+  ['pre-push', (input, io, [remote]) => prePush(input, io, Date.now(), remote)],
+  ['claude-code', (input, io) => claudeCodeHook(input, io)],
+]);
+
 export async function hookCommand(args: readonly string[], io: Io): Promise<ExitCode> {
-  const name = args[0];
+  const [name, ...more] = args;
 
   if (name === '--help' || name === '-h') {
     io.out(HOOK_USAGE);
     return EXIT.PASS;
   }
 
-  if (name === 'pre-push') {
-    // Git also passes the name and the address of the remote. The decision does not depend on them.
-    return prePush(await readStdin(), io, Date.now());
+  const hook = name === undefined ? undefined : HOOKS.get(name);
+  if (hook === undefined) {
+    io.err(name === undefined ? 'gotreceipts hook: no hook named.' : `gotreceipts hook: unknown hook "${name}".`);
+    io.err(HOOK_USAGE);
+    return EXIT.CANNOT_RUN;
   }
-
-  if (name === 'claude-code') {
-    return claudeCodeHook(await readStdin(), io);
-  }
-
-  io.err(name === undefined ? 'gotreceipts hook: no hook named.' : `gotreceipts hook: unknown hook "${name}".`);
-  io.err(HOOK_USAGE);
-  return EXIT.CANNOT_RUN;
+  return hook(await readStdin(), io, more);
 }

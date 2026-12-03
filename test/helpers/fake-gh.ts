@@ -5,6 +5,9 @@
 // way GitHub would: a merge commit on the target branch. So the tests can check both what the
 // tool asked for and what came of it.
 //
+// It also knows the runs of the checks of the pull request's head commit, when the file lists
+// some: it gives them back, and it starts one again when asked.
+//
 // The file it reads is named by the environment variable FAKE_GH_STATE.
 
 import { spawnSync } from 'node:child_process';
@@ -30,6 +33,23 @@ interface State {
   refuseMerge?: string;
   /** When set, the target branch jumps to this commit just before the merge, as if someone else got in first. */
   moveBaseTo?: string;
+  /** The runs of the checks GitHub knows for the head commit of the pull request. */
+  runs?: CheckRun[];
+  /** When set, "run list" fails with this message. */
+  failRunList?: string;
+  /** When set, "run rerun" is refused with this message. */
+  refuseRerun?: string;
+}
+
+interface CheckRun {
+  databaseId: number;
+  status: string;
+  conclusion: string;
+  workflowDatabaseId: number;
+  event: string;
+  createdAt: string;
+  /** Written by "run rerun": the files the remote held for the commit at that moment. */
+  remoteHeldThen?: string[];
 }
 
 const statePath = process.env['FAKE_GH_STATE'] ?? '';
@@ -88,6 +108,29 @@ if (args[0] === 'pr' && args[1] === 'merge') {
   state.pr.mergeCommit = { oid: commit };
   writeFileSync(statePath, JSON.stringify(state, null, 2));
   console.log(`Merged pull request #${state.pr.number}`);
+  process.exit(0);
+}
+
+if (args[0] === 'run' && args[1] === 'list') {
+  if (state.failRunList !== undefined) fail(state.failRunList);
+  // Like GitHub, it knows runs by the commit they ran on.
+  const runs = valueAfter('--commit') === headNow() ? (state.runs ?? []) : [];
+  const wanted = (valueAfter('--json') ?? '').split(',');
+  const asked = runs.map((run) => Object.fromEntries(wanted.map((name) => [name, (run as unknown as Record<string, unknown>)[name]])));
+  console.log(JSON.stringify(asked));
+  process.exit(0);
+}
+
+if (args[0] === 'run' && args[1] === 'rerun') {
+  if (state.refuseRerun !== undefined) fail(state.refuseRerun);
+  const run = (state.runs ?? []).find((each) => String(each.databaseId) === args[2]);
+  if (run === undefined) fail(`could not find any workflow run with ID ${args[2]}`);
+  // A run that starts again reads what the remote holds now. So that is written down.
+  const held = spawnSync('git', ['ls-tree', '-r', '--name-only', `refs/gotreceipts/${headNow()}`], { cwd: state.remote, encoding: 'utf8' });
+  run.remoteHeldThen = held.status === 0 ? held.stdout.trim().split('\n') : [];
+  run.status = 'queued';
+  run.conclusion = '';
+  writeFileSync(statePath, JSON.stringify(state, null, 2));
   process.exit(0);
 }
 

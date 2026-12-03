@@ -1,0 +1,93 @@
+name: Pull request
+
+# Runs on every pull request, and asks two things:
+#   1. The gate: do the checks pass on the merged result, and not only on the branch?
+#   2. The door: does the commit of the pull request have what its target branch asks
+#      for? That is a record of the gate at the level of that branch, and a signed
+#      approval where the policy asks for one.
+# The last job, "CI passed", is the one check the branch rules require. It passes only
+# when both passed.
+#
+# "edited" is in the list because the target branch of a pull request can be changed
+# after it was opened, and the answer of the door depends on the target.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+# The workflow can read the code and nothing else.
+permissions:
+  contents: read
+
+# A newer run for the same pull request stops the older one.
+concurrency:
+  group: pull-request-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Gate
+    uses: ./.github/workflows/gate.yml
+
+  # The same question the push hook and "gotreceipts merge" ask on the maintainer's
+  # machine, asked here on GitHub's side. The records and approvals are the ones that
+  # were sent to this repository. Nothing is believed because it was fetched: the tool
+  # checks each one, and judges by the policy that is already on the target branch.
+  #
+  # A pull request that needs a signature fails here until it is signed.
+  # "gotreceipts approve --pr <number>" sends the approval and starts this job again.
+  door:
+    name: Door (record and approval)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The whole history, because the door compares the commit with the target branch.
+      - name: Check out the code, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install the locked dependencies
+        run: npm ci
+
+      - name: Build the tool
+        run: npm run build
+
+      # The values come in through the environment, and are never written into the
+      # command itself: a branch name is text that someone else chose.
+      - name: Fetch the records and approvals of the commit
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node dist/cli.js fetch "$HEAD_SHA"
+
+      - name: Ask the door
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: node dist/cli.js verify "$HEAD_SHA" --for "$BASE_REF"
+
+  # One check for the branch rules to require.
+  # It passes only when the gate and the door passed.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [gate, door]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fail unless the gate and the door passed
+        shell: bash
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
+          DOOR_RESULT: ${{ needs.door.result }}
+        run: |
+          echo "gate: $GATE_RESULT"
+          echo "door: $DOOR_RESULT"
+          test "$GATE_RESULT" = "success"
+          test "$DOOR_RESULT" = "success"

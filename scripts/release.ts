@@ -52,6 +52,19 @@ function runShown(commandLine: string): number {
   return result.status;
 }
 
+/** The gate level the policy asks of a commit that enters main. */
+function levelOfMain(): string {
+  let policy: { tiers?: { branch?: unknown; level?: unknown }[] };
+  try {
+    policy = JSON.parse(readFileSync(join(root, 'gotreceipts.json'), 'utf8')) as typeof policy;
+  } catch {
+    throw new CouldNotRun('gotreceipts.json could not be read');
+  }
+  const level = policy.tiers?.find((tier) => tier.branch === 'main')?.level;
+  if (typeof level !== 'string') throw new CouldNotRun('gotreceipts.json sets no level for main');
+  return level;
+}
+
 /** Checks the five rules. Returns the package name and version, or throws. */
 function checkRelease(): { name: string; version: string } {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name: string; version: string };
@@ -77,8 +90,12 @@ function checkRelease(): { name: string; version: string } {
   // 4. A fresh build.
   if (runShown('npm run build') !== 0) throw new Refusal('the build failed');
 
-  // 5. The record. The tool that was just built reads it.
-  const verify = spawnSync(process.execPath, [join(root, 'dist', 'cli.js'), 'verify', '--for', 'main'], {
+  // 5. The record, at the level main asks for. The tool that was just built reads it.
+  //    Only the record is asked for, with "--level" and not with "--for main". Whether the
+  //    commit was allowed into main, with the signature main asks for, was decided at the
+  //    merge, and the audit looks at that again afterwards. The commit on main is the merge
+  //    commit GitHub made, and a signature is given for the commit that was merged in.
+  const verify = spawnSync(process.execPath, [join(root, 'dist', 'cli.js'), 'verify', '--level', levelOfMain()], {
     cwd: root,
     stdio: 'inherit',
     windowsHide: true,

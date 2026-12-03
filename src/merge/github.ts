@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
 
+import { isFullId } from '../git.ts';
+import { isObject } from '../json.ts';
+
 /**
  * The few things this tool asks of GitHub, through GitHub's own command line tool, "gh".
  *
@@ -61,8 +64,8 @@ function failure(run: GhRun): string {
 }
 
 function field<T>(source: unknown, name: string, type: 'string' | 'number' | 'boolean'): T | undefined {
-  if (typeof source !== 'object' || source === null) return undefined;
-  const value = (source as Record<string, unknown>)[name];
+  if (!isObject(source)) return undefined;
+  const value = source[name];
   return typeof value === type ? (value as T) : undefined;
 }
 
@@ -90,7 +93,7 @@ export function viewPullRequest(cwd: string, number: number): Answer<PullRequest
   for (const [name, value] of Object.entries(pullRequest)) {
     if (value === undefined) return { ok: false, error: `the answer of "gh" has no usable "${name}"` };
   }
-  if (!/^[0-9a-f]{40,64}$/.test(pullRequest.headRefOid ?? '')) {
+  if (!isFullId(pullRequest.headRefOid ?? '')) {
     return { ok: false, error: 'the answer of "gh" does not name the head commit' };
   }
   return { ok: true, value: pullRequest as PullRequest };
@@ -123,11 +126,84 @@ export function mergeCommitOf(cwd: string, number: number): Answer<{ readonly st
     const parsed: unknown = JSON.parse(run.stdout);
     const state = field<string>(parsed, 'state', 'string');
     if (state === undefined) return { ok: false, error: 'the answer of "gh" has no usable "state"' };
-    const mergeCommit = (parsed as Record<string, unknown>)['mergeCommit'];
+    const mergeCommit = isObject(parsed) ? parsed['mergeCommit'] : undefined;
     return { ok: true, value: { state, commit: field<string>(mergeCommit, 'oid', 'string') } };
   } catch {
     return { ok: false, error: '"gh" answered with something that is not JSON' };
   }
+}
+
+/** One run of the checks of a commit (GitHub calls it a workflow run), as GitHub tells it. */
+export interface ChecksRun {
+  readonly id: number;
+  /** "completed" when the run is over. Any other word: it waits, or it is still going. */
+  readonly status: string;
+  /** How a run that is over ended: "success", "failure", and others. Empty before that. */
+  readonly conclusion: string;
+  /** The workflow file the run belongs to, by GitHub's number for it. */
+  readonly workflow: number;
+  /** What started the run: "push", "pull_request", and others. */
+  readonly event: string;
+  /** When the run was made, as GitHub writes a time: 2026-01-31T10:00:00Z. */
+  readonly createdAt: string;
+}
+
+/** How many runs are asked for. One commit has a handful: a few for each workflow and event. */
+const RUNS_ASKED = 100;
+const RUN_FIELDS = 'databaseId,status,conclusion,workflowDatabaseId,event,createdAt';
+
+/** Asks GitHub for the runs of the checks of one commit. */
+export function runsOfCommit(cwd: string, commit: string): Answer<ChecksRun[]> {
+  const run = gh(['run', 'list', '--commit', commit, '--limit', String(RUNS_ASKED), '--json', RUN_FIELDS], cwd);
+  if (!run.started || run.status !== 0) return { ok: false, error: failure(run) };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(run.stdout);
+  } catch {
+    return { ok: false, error: '"gh" answered with something that is not JSON' };
+  }
+  if (!Array.isArray(parsed)) return { ok: false, error: 'the answer of "gh" is not a list of runs' };
+
+  const runs: ChecksRun[] = [];
+  for (const each of parsed as unknown[]) {
+    const id = field<number>(each, 'databaseId', 'number');
+    const status = field<string>(each, 'status', 'string');
+    const workflow = field<number>(each, 'workflowDatabaseId', 'number');
+    const event = field<string>(each, 'event', 'string');
+    const createdAt = field<string>(each, 'createdAt', 'string');
+    if (id === undefined || status === undefined || workflow === undefined || event === undefined || createdAt === undefined) {
+      return { ok: false, error: 'the answer of "gh" holds a run that cannot be read' };
+    }
+    runs.push({ id, status, conclusion: field<string>(each, 'conclusion', 'string') ?? '', workflow, event, createdAt });
+  }
+  return { ok: true, value: runs };
+}
+
+/**
+ * Of the runs of one commit, the ones that still count: the newest of each workflow and
+ * event. A commit can have several runs of the same kind, for example when its pull request
+ * was closed and opened again. GitHub shows the result of the newest, so an older one that
+ * failed no longer matters.
+ */
+export function newestOfEachKind(runs: readonly ChecksRun[]): ChecksRun[] {
+  const isNewer = (run: ChecksRun, than: ChecksRun): boolean =>
+    run.createdAt > than.createdAt || (run.createdAt === than.createdAt && run.id > than.id);
+
+  const newest = new Map<string, ChecksRun>();
+  for (const run of runs) {
+    const kind = `${run.workflow} ${run.event}`;
+    const known = newest.get(kind);
+    if (known === undefined || isNewer(run, known)) newest.set(kind, run);
+  }
+  return [...newest.values()];
+}
+
+/** Asks GitHub to start the failed jobs of one run again, and the jobs that wait for them. */
+export function startFailedJobsAgain(cwd: string, runId: number): Answer<true> {
+  const run = gh(['run', 'rerun', String(runId), '--failed'], cwd);
+  if (!run.started || run.status !== 0) return { ok: false, error: failure(run) };
+  return { ok: true, value: true };
 }
 
 /** "owner/name" of the repository a pull request belongs to, read from its address. */
