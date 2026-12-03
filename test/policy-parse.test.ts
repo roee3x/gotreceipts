@@ -1,9 +1,12 @@
+// Tests for the reader of the policy file, grouped the way the reader is built: the file as a
+// whole, then one group for each section of it, then the id that names a policy.
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { policyId } from '../src/policy/hash.ts';
 import { parsePolicy } from '../src/policy/parse.ts';
-import { checksForLevel, levelRank, tierForBranch, type Policy } from '../src/policy/policy.ts';
+import { checksForLevel, isProtectedPath, levelRank, protectedPatterns, tierForBranch, type Policy } from '../src/policy/policy.ts';
 
 /** A complete, valid policy as a plain object. Tests copy it and break one thing. */
 function validRaw(): Record<string, any> {
@@ -55,6 +58,8 @@ function assertError(raw: unknown, expected: RegExp): void {
   );
 }
 
+// --- the file as a whole ---
+
 test('a valid policy is read, with defaults filled in', () => {
   const policy = parseValid(validRaw());
   assert.equal(policy.schema, 1);
@@ -68,45 +73,6 @@ test('a valid policy is read, with defaults filled in', () => {
   assert.equal(testCheck?.timeoutMinutes, 10);
   assert.deepEqual(testCheck?.expect, { output: 'VERDICT: PASS', count: { pattern: '(\\d+) ran', atLeast: 1 } });
   assert.equal(policy.record.maxAgeHours, 12);
-});
-
-test('the record section is optional and defaults to 24 hours', () => {
-  const raw = validRaw();
-  delete raw['record'];
-  assert.equal(parseValid(raw).record.maxAgeHours, 24);
-});
-
-test('a level runs its own checks and those of every level before it', () => {
-  const policy = parseValid(validRaw());
-  const names = (level: string) => checksForLevel(policy, level)?.map((check) => check.name);
-  assert.deepEqual(names('G0'), ['build', 'test']);
-  assert.deepEqual(names('G1'), ['build', 'test', 'words']);
-  assert.deepEqual(names('G2'), ['build', 'test', 'words']);
-  assert.equal(names('G9'), undefined);
-  assert.equal(levelRank(policy, 'G1'), 1);
-  assert.equal(levelRank(policy, 'G9'), -1);
-});
-
-test('a branch is matched to its tier, and * stands for any run of characters', () => {
-  const policy = parseValid(validRaw());
-  assert.equal(tierForBranch(policy, 'feature/login')?.level, 'G0');
-  assert.equal(tierForBranch(policy, 'feature/deep/er')?.level, 'G0');
-  assert.equal(tierForBranch(policy, 'version/0.1')?.level, 'G1');
-  assert.equal(tierForBranch(policy, 'main')?.level, 'G2');
-  assert.equal(tierForBranch(policy, 'maintenance'), undefined);
-  assert.equal(tierForBranch(policy, 'my-feature/login'), undefined);
-  assert.equal(tierForBranch(policy, 'scratch'), undefined);
-});
-
-test('when two tiers match, the first one in the list wins', () => {
-  const raw = validRaw();
-  raw['tiers'] = [
-    { branch: 'version/0.1', level: 'G2' },
-    { branch: 'version/*', level: 'G1' },
-  ];
-  const policy = parseValid(raw);
-  assert.equal(tierForBranch(policy, 'version/0.1')?.level, 'G2');
-  assert.equal(tierForBranch(policy, 'version/0.2')?.level, 'G1');
 });
 
 test('text that is not JSON is refused', () => {
@@ -138,6 +104,27 @@ test('the schema number must be 1', () => {
   assertError(raw, /^schema: must be 1/);
   delete raw['schema'];
   assertError(raw, /^schema: must be 1/);
+});
+
+test('every problem is reported, not only the first', () => {
+  const raw = validRaw();
+  raw['schema'] = 7;
+  raw['levels'][0].checks[0].run = '';
+  raw['tiers'][0].level = 'nope';
+  assert.equal(errorsOf(raw).length, 3);
+});
+
+// --- levels, and the checks in them ---
+
+test('a level runs its own checks and those of every level before it', () => {
+  const policy = parseValid(validRaw());
+  const names = (level: string) => checksForLevel(policy, level)?.map((check) => check.name);
+  assert.deepEqual(names('G0'), ['build', 'test']);
+  assert.deepEqual(names('G1'), ['build', 'test', 'words']);
+  assert.deepEqual(names('G2'), ['build', 'test', 'words']);
+  assert.equal(names('G9'), undefined);
+  assert.equal(levelRank(policy, 'G1'), 1);
+  assert.equal(levelRank(policy, 'G9'), -1);
 });
 
 test('levels: at least one, each with a unique name and a list of checks', () => {
@@ -207,6 +194,30 @@ test('expect: patterns must be valid, and the count pattern needs a group', () =
   assertError(zero, /expect\.count\.atLeast: must be a whole number, 1 or more/);
 });
 
+// --- tiers: which branch needs which level ---
+
+test('a branch is matched to its tier, and * stands for any run of characters', () => {
+  const policy = parseValid(validRaw());
+  assert.equal(tierForBranch(policy, 'feature/login')?.level, 'G0');
+  assert.equal(tierForBranch(policy, 'feature/deep/er')?.level, 'G0');
+  assert.equal(tierForBranch(policy, 'version/0.1')?.level, 'G1');
+  assert.equal(tierForBranch(policy, 'main')?.level, 'G2');
+  assert.equal(tierForBranch(policy, 'maintenance'), undefined);
+  assert.equal(tierForBranch(policy, 'my-feature/login'), undefined);
+  assert.equal(tierForBranch(policy, 'scratch'), undefined);
+});
+
+test('when two tiers match, the first one in the list wins', () => {
+  const raw = validRaw();
+  raw['tiers'] = [
+    { branch: 'version/0.1', level: 'G2' },
+    { branch: 'version/*', level: 'G1' },
+  ];
+  const policy = parseValid(raw);
+  assert.equal(tierForBranch(policy, 'version/0.1')?.level, 'G2');
+  assert.equal(tierForBranch(policy, 'version/0.2')?.level, 'G1');
+});
+
 test('tiers: at least one, no duplicates, and the level must exist', () => {
   const none = validRaw();
   none['tiers'] = [];
@@ -221,19 +232,240 @@ test('tiers: at least one, no duplicates, and the level must exist', () => {
   assertError(typo, /^tiers\[0\]\.level: must be the name of a level \(G0, G1, G2\)/);
 });
 
+// --- record ---
+
+test('the record section is optional and defaults to 24 hours', () => {
+  const raw = validRaw();
+  delete raw['record'];
+  assert.equal(parseValid(raw).record.maxAgeHours, 24);
+});
+
 test('record.maxAgeHours must be a number above 0', () => {
   const raw = validRaw();
   raw['record'].maxAgeHours = 0;
   assertError(raw, /^record\.maxAgeHours: must be a number above 0/);
 });
 
-test('every problem is reported, not only the first', () => {
+// --- protected files ---
+
+test('the list of protected files is optional, and is read with one spelling per file', () => {
+  assert.equal(parseValid(validRaw()).protected, undefined);
+
   const raw = validRaw();
-  raw['schema'] = 7;
-  raw['levels'][0].checks[0].run = '';
-  raw['tiers'][0].level = 'nope';
-  assert.equal(errorsOf(raw).length, 3);
+  raw['protected'] = ['ci/build.yml', '.github/workflows/', 'scripts/*.sh'];
+  assert.deepEqual(parseValid(raw).protected, ['ci/build.yml', '.github/workflows', 'scripts/*.sh']);
 });
+
+test('an empty list of protected files is the same policy as no list', () => {
+  const base = policyId(parseValid(validRaw()));
+  const empty = validRaw();
+  empty['protected'] = [];
+  assert.equal(parseValid(empty).protected, undefined);
+  assert.equal(policyId(parseValid(empty)), base);
+});
+
+test('the policy id changes when a file is put under protection or taken out of it', () => {
+  const base = policyId(parseValid(validRaw()));
+  const one = validRaw();
+  one['protected'] = ['ci/build.yml'];
+  const two = validRaw();
+  two['protected'] = ['ci/build.yml', 'ci/deploy.yml'];
+  assert.notEqual(policyId(parseValid(one)), base);
+  assert.notEqual(policyId(parseValid(two)), policyId(parseValid(one)));
+});
+
+test('protected: a list of paths from the top of the repository, with forward slashes, each once', () => {
+  const refused: [unknown, RegExp][] = [
+    ['ci/build.yml', /^protected: must be a list of files/],
+    [[7], /^protected\[0\]: must be a file, a folder or a pattern/],
+    [[''], /^protected\[0\]: must be a file, a folder or a pattern/],
+    [[' ci/build.yml'], /^protected\[0\]: must be a file, a folder or a pattern, with no spaces around it/],
+    [['ci\\build.yml'], /^protected\[0\]: use forward slashes/],
+    [['/ci/build.yml'], /^protected\[0\]: must be a path from the top of the repository/],
+    [['ci/../build.yml'], /^protected\[0\]: must be a path from the top of the repository/],
+    [['./ci/build.yml'], /^protected\[0\]: must be a path from the top of the repository/],
+    [['ci//build.yml'], /^protected\[0\]: must be a path from the top of the repository/],
+    [['/'], /^protected\[0\]: must be a path from the top of the repository/],
+    [['ci', 'ci/'], /^protected\[1\]: "ci" is listed more than once/],
+  ];
+  for (const [value, expected] of refused) {
+    const raw = validRaw();
+    raw['protected'] = value;
+    assertError(raw, expected);
+  }
+});
+
+test('the policy file is always protected, listed or not', () => {
+  assert.deepEqual(protectedPatterns({}), ['gotreceipts.json']);
+  assert.deepEqual(protectedPatterns({ protected: ['ci', 'gotreceipts.json'] }), ['gotreceipts.json', 'ci']);
+  assert.equal(isProtectedPath({}, 'gotreceipts.json'), true);
+  assert.equal(isProtectedPath({}, 'data.txt'), false);
+  // Only the one at the top is the policy file.
+  assert.equal(isProtectedPath({}, 'examples/gotreceipts.json'), false);
+});
+
+test('a protected folder covers everything in it, and * stands for any run of characters', () => {
+  const policy = { protected: ['ci/build.yml', '.github/workflows', 'scripts/*.sh'] };
+  for (const path of ['ci/build.yml', '.github/workflows/ci.yml', '.github/workflows/deep/er.yml', 'scripts/release.sh', 'scripts/sub/x.sh']) {
+    assert.equal(isProtectedPath(policy, path), true, path);
+  }
+  for (const path of ['ci/build.yml.bak', 'ci/other.yml', '.github/workflows.md', '.github/CODEOWNERS', 'scripts/release.ts', 'my-ci/build.yml']) {
+    assert.equal(isProtectedPath(policy, path), false, path);
+  }
+});
+
+test('a capital letter does not get a file out of protection', () => {
+  const policy = { protected: ['ci/build.yml'] };
+  assert.equal(isProtectedPath(policy, 'CI/Build.YML'), true);
+  assert.equal(isProtectedPath(policy, 'GotReceipts.JSON'), true);
+});
+
+test('a name with a dot or a bracket in it is matched as written, not as a pattern', () => {
+  const policy = { protected: ['a.b', 'notes (old).txt'] };
+  assert.equal(isProtectedPath(policy, 'a.b'), true);
+  assert.equal(isProtectedPath(policy, 'axb'), false);
+  assert.equal(isProtectedPath(policy, 'notes (old).txt'), true);
+});
+
+// --- approval ---
+
+/** A public key of the right shape. No private half exists for it. */
+const KEY = `ssh-ed25519 ${'A'.repeat(68)}`;
+const OTHER_KEY = `ssh-ed25519 ${'B'.repeat(68)}`;
+
+test('the approval section is optional: signers, and for how long an approval counts', () => {
+  assert.equal(parseValid(validRaw()).approval, undefined);
+
+  const raw = validRaw();
+  raw['approval'] = { signers: [{ name: 'owner', key: KEY }] };
+  assert.deepEqual(parseValid(raw).approval, { signers: [{ name: 'owner', key: KEY }], maxAgeHours: 24 });
+
+  raw['approval'].maxAgeHours = 2;
+  raw['approval'].signers.push({ name: 'second-owner', key: OTHER_KEY });
+  assert.deepEqual(parseValid(raw).approval, {
+    signers: [
+      { name: 'owner', key: KEY },
+      { name: 'second-owner', key: OTHER_KEY },
+    ],
+    maxAgeHours: 2,
+  });
+});
+
+test('approval: each signer has a unique name and a unique key, written without its comment', () => {
+  const refused: [unknown, RegExp][] = [
+    ['owner', /^approval: must be an object/],
+    [{}, /^approval\.signers: must be a list with at least one signer/],
+    [{ signers: [] }, /^approval\.signers: must be a list with at least one signer/],
+    [{ signers: ['owner'] }, /^approval\.signers\[0\]: must be an object/],
+    [{ signers: [{ name: 'the owner', key: KEY }] }, /^approval\.signers\[0\]\.name: must be a name made of letters, digits, - and _/],
+    [{ signers: [{ name: 'owner', key: 'AAAA' }] }, /^approval\.signers\[0\]\.key: must be the public half of an SSH key/],
+    [{ signers: [{ name: 'owner', key: `ssh-dss ${'A'.repeat(68)}` }] }, /^approval\.signers\[0\]\.key: must be the public half of an SSH key/],
+    [
+      { signers: [{ name: 'owner', key: `${KEY} someone@some-machine` }] },
+      /^approval\.signers\[0\]\.key: leave out the comment at the end of the key\. It often holds a user name and the name of a machine/,
+    ],
+    [
+      { signers: [{ name: 'owner', key: KEY }, { name: 'owner', key: OTHER_KEY }] },
+      /^approval\.signers\[1\]\.name: "owner" is used by more than one signer/,
+    ],
+    [
+      { signers: [{ name: 'owner', key: KEY }, { name: 'helper', key: KEY }] },
+      /^approval\.signers\[1\]\.key: this key is listed more than once/,
+    ],
+    [{ signers: [{ name: 'owner', key: KEY, email: 'x' }] }, /^approval\.signers\[0\]\.email: unknown setting/],
+    [{ signers: [{ name: 'owner', key: KEY }], maxAgeHours: 0 }, /^approval\.maxAgeHours: must be a number above 0/],
+    [{ signers: [{ name: 'owner', key: KEY }], forever: true }, /^approval\.forever: unknown setting/],
+  ];
+  for (const [value, expected] of refused) {
+    const raw = validRaw();
+    raw['approval'] = value;
+    assertError(raw, expected);
+  }
+});
+
+test('a branch may ask for an approval only when someone is listed who can give it', () => {
+  const noSigner = validRaw();
+  noSigner['tiers'][2].needsApproval = true;
+  assertError(noSigner, /^tiers\[2\]\.needsApproval: the policy lists no signer \(approval\.signers\), so nobody could give the approval/);
+
+  const withSigner = validRaw();
+  withSigner['approval'] = { signers: [{ name: 'owner', key: KEY }] };
+  withSigner['tiers'][2].needsApproval = true;
+  assert.deepEqual(parseValid(withSigner).tiers[2], { branch: 'main', level: 'G2', needsApproval: true });
+
+  const notYesOrNo = validRaw();
+  notYesOrNo['tiers'][2].needsApproval = 'yes';
+  assertError(notYesOrNo, /^tiers\[2\]\.needsApproval: must be true or false/);
+});
+
+test('a mistake in the approval section is reported once, not again for every branch that asks', () => {
+  const raw = validRaw();
+  raw['approval'] = { signers: [{ name: 'owner', key: 'not a key' }] };
+  raw['tiers'][2].needsApproval = true;
+  assert.deepEqual(errorsOf(raw), [
+    'approval.signers[0].key: must be the public half of an SSH key: its type and its body, such as "ssh-ed25519 AAAA..."',
+  ]);
+});
+
+test('writing "needsApproval: false" or the default hours is the same policy as leaving them out', () => {
+  const base = validRaw();
+  base['approval'] = { signers: [{ name: 'owner', key: KEY }] };
+  const id = policyId(parseValid(base));
+
+  const written = validRaw();
+  written['approval'] = { maxAgeHours: 24, signers: [{ key: KEY, name: 'owner' }] };
+  written['tiers'][0].needsApproval = false;
+  assert.equal(policyId(parseValid(written)), id);
+  assert.equal('needsApproval' in parseValid(written).tiers[0]!, false);
+});
+
+test('the policy id changes when a signer is added, when a branch starts to ask, and when an approval counts longer', () => {
+  const base = validRaw();
+  base['approval'] = { signers: [{ name: 'owner', key: KEY }] };
+  const id = policyId(parseValid(base));
+  assert.notEqual(id, policyId(parseValid(validRaw())), 'listing a first signer');
+
+  const secondSigner = structuredClone(base);
+  secondSigner['approval'].signers.push({ name: 'helper', key: OTHER_KEY });
+  assert.notEqual(policyId(parseValid(secondSigner)), id);
+
+  const otherKey = structuredClone(base);
+  otherKey['approval'].signers[0].key = OTHER_KEY;
+  assert.notEqual(policyId(parseValid(otherKey)), id);
+
+  const asks = structuredClone(base);
+  asks['tiers'][2].needsApproval = true;
+  assert.notEqual(policyId(parseValid(asks)), id);
+
+  const longer = structuredClone(base);
+  longer['approval'].maxAgeHours = 9999;
+  assert.notEqual(policyId(parseValid(longer)), id);
+});
+
+// --- travel ---
+
+test('"travel" is true or false, and "false" is the same policy as leaving it out', () => {
+  const id = policyId(parseValid(validRaw()));
+  assert.equal(parseValid(validRaw()).travel, undefined);
+
+  const off = validRaw();
+  off['travel'] = false;
+  assert.equal('travel' in parseValid(off), false);
+  assert.equal(policyId(parseValid(off)), id);
+
+  const on = validRaw();
+  on['travel'] = true;
+  assert.equal(parseValid(on).travel, true);
+  assert.notEqual(policyId(parseValid(on)), id);
+
+  for (const value of ['yes', 1, 'origin', null, {}]) {
+    const raw = validRaw();
+    raw['travel'] = value;
+    assertError(raw, /^travel: must be true or false/);
+  }
+});
+
+// --- the id that names a policy ---
 
 test('the policy id ignores layout and written-out defaults', () => {
   const base = policyId(parseValid(validRaw()));

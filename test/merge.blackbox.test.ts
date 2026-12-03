@@ -5,13 +5,25 @@
 // without a valid record, GitHub is never asked to merge.
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { TestContext } from 'node:test';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { addRemote, gitIn, lastLine, runCli, tempRepo, writeIn } from './helpers/temp-repo.ts';
+import {
+  addRemote,
+  cloneOf,
+  commitAt,
+  gitIn,
+  head,
+  lastLine,
+  receiptsOnRemote,
+  runCli,
+  tempRepo,
+  testKey,
+  writeIn,
+  type TestKey,
+} from './helpers/temp-repo.ts';
 
 /** A feature branch needs G0. Entering main needs G1. The branch "notes" has no level. */
 const POLICY = {
@@ -37,21 +49,19 @@ interface Scene {
   readonly env: Record<string, string>;
   /** Changes what the stand-in knows, as if something happened on GitHub. */
   change(update: (state: Record<string, any>) => void): void;
+  /** What the stand-in knows now. */
+  state(): Record<string, any>;
   /** Every request the stand-in got, as lists of arguments. */
   requests(): string[][];
   mergeRequests(): string[][];
-}
-
-function revision(folder: string, name: string): string {
-  return gitIn(folder, 'rev-parse', name).stdout.trim();
 }
 
 /**
  * A repository with a feature branch one commit ahead of the target branch, both pushed,
  * and a pull request #7 from the one into the other.
  */
-function scene(t: TestContext, base = 'main'): Scene {
-  const repo = tempRepo(t, { policy: POLICY });
+function scene(t: TestContext, base = 'main', withPolicy = true, policy: unknown = POLICY): Scene {
+  const repo = tempRepo(t, withPolicy ? { policy } : {});
   const remote = addRemote(t, repo);
   assert.equal(gitIn(repo, 'push', '--quiet', 'origin', `feature/thing:${base}`).status, 0);
 
@@ -86,13 +96,14 @@ function scene(t: TestContext, base = 'main'): Scene {
   return {
     repo,
     remote,
-    head: revision(repo, 'HEAD'),
+    head: head(repo),
     env: { GOTRECEIPTS_GH_COMMAND: JSON.stringify([process.execPath, fakeGh]), FAKE_GH_STATE: statePath },
     change(update) {
       const current = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, any>;
       update(current);
       writeFileSync(statePath, JSON.stringify(current, null, 2));
     },
+    state: () => JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, any>,
     requests,
     mergeRequests: () => requests().filter((request) => request[1] === 'merge'),
   };
@@ -104,7 +115,7 @@ function moveBase(s: Scene, file: string, content: string, base = 'main'): strin
   writeIn(s.repo, file, content);
   assert.equal(gitIn(s.repo, 'add', '--all').status, 0);
   assert.equal(gitIn(s.repo, 'commit', '--quiet', '-m', 'test: someone else got in first').status, 0);
-  const commit = revision(s.repo, 'HEAD');
+  const commit = head(s.repo);
   assert.equal(gitIn(s.repo, 'switch', '--quiet', 'feature/thing').status, 0);
   return commit;
 }
@@ -113,7 +124,7 @@ function moveBase(s: Scene, file: string, content: string, base = 'main'): strin
 
 test('without a record, the merge is refused and GitHub is never asked to merge', (t) => {
   const s = scene(t);
-  const before = revision(s.remote, 'refs/heads/main');
+  const before = commitAt(s.remote, 'refs/heads/main');
 
   const result = runCli(s.repo, ['merge', '7'], s.env);
   assert.equal(result.status, 1, result.stdout + result.stderr);
@@ -123,7 +134,7 @@ test('without a record, the merge is refused and GitHub is never asked to merge'
   assert.equal(lastLine(result.stdout), 'To make a record: gotreceipts gate --for main');
 
   assert.deepEqual(s.mergeRequests(), []);
-  assert.equal(revision(s.remote, 'refs/heads/main'), before);
+  assert.equal(commitAt(s.remote, 'refs/heads/main'), before);
 });
 
 test('a record of a lower level is not enough', (t) => {
@@ -149,7 +160,7 @@ test('with a valid record, the pull request is merged, pinned to the tested comm
   assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${s.head.slice(0, 7)} into main)`);
 
   assert.deepEqual(s.mergeRequests(), [['pr', 'merge', '7', '--merge', '--match-head-commit', s.head]]);
-  assert.equal(revision(s.remote, 'refs/heads/main^{tree}'), revision(s.repo, `${s.head}^{tree}`));
+  assert.equal(commitAt(s.remote, 'refs/heads/main^{tree}'), commitAt(s.repo, `${s.head}^{tree}`));
 });
 
 // --- the merged result ---
@@ -314,9 +325,457 @@ test('when the GitHub tool is missing or fails, the command cannot run', (t) => 
   assert.deepEqual(s.mergeRequests(), []);
 });
 
-test('without a policy the command cannot run', (t) => {
-  const repo = tempRepo(t);
-  const result = runCli(repo, ['merge', '7']);
+test('without a committed policy the command cannot run', (t) => {
+  const s = scene(t, 'main', false);
+  const result = runCli(s.repo, ['merge', '7'], s.env);
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /gotreceipts merge: CANNOT RUN: no policy file at/);
+  assert.match(result.stderr, /gotreceipts merge: CANNOT RUN: commit \w{7} holds no policy file \(gotreceipts\.json\)/);
+  assert.deepEqual(s.mergeRequests(), []);
+});
+
+// --- which policy counts ---
+
+test('a pull request that takes the level off its target branch is still judged by the policy on that branch', (t) => {
+  const s = scene(t);
+  // The pull request's own copy of the policy no longer sets a level for main.
+  writeIn(s.repo, 'gotreceipts.json', `${JSON.stringify({ ...POLICY, tiers: [POLICY.tiers[0]] }, null, 2)}\n`);
+  assert.equal(gitIn(s.repo, 'commit', '--quiet', '--all', '-m', 'test: main needs nothing').status, 0);
+  assert.equal(gitIn(s.repo, 'push', '--quiet', 'origin', 'feature/thing').status, 0);
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /policy: the one on origin\/main, at commit \w{7}/);
+  assert.match(result.stdout, /this commit changes the policy file\. It is judged by the policy that is already on origin\/main/);
+  assert.match(result.stdout, /1 protected file is not the same as on origin\/main: gotreceipts\.json/);
+  assert.match(result.stdout, /commit \w{7} needs level G1/);
+  assert.match(result.stdout, /VERDICT: REFUSED \(there is no record for this commit\)\. Nothing was merged\./);
+  assert.deepEqual(s.mergeRequests(), []);
+});
+
+test('a record made under the easier policy of the pull request itself does not merge it', (t) => {
+  const s = scene(t);
+  // The pull request swaps the check of G1 for another one, and gates itself under that.
+  const easier = structuredClone(POLICY);
+  easier.levels[1]!.checks[0]!.name = 'easier';
+  writeIn(s.repo, 'gotreceipts.json', `${JSON.stringify(easier, null, 2)}\n`);
+  assert.equal(gitIn(s.repo, 'commit', '--quiet', '--all', '-m', 'test: an easier G1').status, 0);
+  assert.equal(gitIn(s.repo, 'push', '--quiet', 'origin', 'feature/thing').status, 0);
+  assert.equal(runCli(s.repo, ['gate', '--level', 'G1']).status, 0, 'its own policy passes');
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /G1 record, passed 0\.0 hours ago: it was made under a different policy than the current one/);
+  assert.equal(lastLine(result.stdout), 'To make a record: gotreceipts gate --for main');
+  assert.deepEqual(s.mergeRequests(), []);
+});
+
+test('the policy is the one the remote has now, not the one this clone remembers', (t) => {
+  const s = scene(t);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  // A stricter policy reaches main on the remote, and the local memory of main is wound back.
+  const stricter = structuredClone(POLICY);
+  stricter.levels[1]!.checks.push({ name: 'added-later', run: 'node checks/pass.js' });
+  const moved = moveBase(s, 'gotreceipts.json', `${JSON.stringify(stricter, null, 2)}\n`);
+  assert.equal(gitIn(s.repo, 'push', '--quiet', 'origin', `${moved}:main`).status, 0);
+  assert.equal(gitIn(s.repo, 'update-ref', 'refs/remotes/origin/main', `${s.head}~1`).status, 0);
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, new RegExp(`policy: the one on origin/main, at commit ${moved.slice(0, 7)}`));
+  assert.match(result.stdout, /it was made under a different policy than the current one/);
+  assert.deepEqual(s.mergeRequests(), []);
+});
+
+// --- the approval ---
+
+/** The same policy, with one signer, and with main asking for an approval of every commit. */
+function approvalPolicy(owner: TestKey): unknown {
+  return {
+    ...POLICY,
+    tiers: [POLICY.tiers[0], { branch: 'main', level: 'G1', needsApproval: true }],
+    approval: { signers: [{ name: 'owner', key: owner.publicKey }] },
+  };
+}
+
+test('into a branch that asks for an approval, nothing is merged without one, and GitHub is never asked', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+  const short = s.head.slice(0, 7);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /G1 record, passed 0\.0 hours ago, under the current policy/);
+  assert.match(result.stdout, /approval: needed, because every commit that enters "main" needs one/);
+  assert.match(result.stdout, /there is no approval of this commit for "main"/);
+  assert.ok(
+    result.stdout.includes(`VERDICT: REFUSED (commit ${short} has its record, and no valid approval for "main"). Nothing was merged.`),
+    result.stdout,
+  );
+  assert.equal(lastLine(result.stdout), `  gotreceipts approve ${short} --for main`);
+  assert.deepEqual(s.mergeRequests(), []);
+});
+
+test('the owner approves the pull request by its number, and then it is merged', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+  const short = s.head.slice(0, 7);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  const approved = runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(approved.stdout.includes(`gotreceipts approve: commit ${short} into "main"`), approved.stdout);
+  assert.match(approved.stdout, /policy: the one on origin\/main, at commit \w{7}/);
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${short} into "main", by owner)`);
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /approved by owner, 0\.0 hours ago/);
+  assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${short} into main)`);
+  assert.deepEqual(s.mergeRequests(), [['pr', 'merge', '7', '--merge', '--match-head-commit', s.head]]);
+});
+
+test('"approve --pr" cannot run for a pull request that is closed, or that GitHub does not know', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+
+  s.change((state) => {
+    state['pr'].state = 'MERGED';
+  });
+  const closed = runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(closed.status, 2);
+  assert.match(closed.stderr, /CANNOT RUN: pull request #7 is not open: GitHub shows it as merged/);
+
+  s.change((state) => {
+    state['failView'] = 'no pull requests found';
+  });
+  const unknown = runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /CANNOT RUN: GitHub could not be asked about pull request #7/);
+});
+
+// --- records and approvals that travel ---
+
+/** The approval policy, and the word that makes records and approvals travel. */
+function travelPolicy(owner: TestKey): unknown {
+  return { ...(approvalPolicy(owner) as Record<string, unknown>), travel: true };
+}
+
+test('with "travel", what opened the door is on the remote before the merge', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  const short = s.head.slice(0, 7);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  // Without an approval the door stays shut, and nothing is sent for a merge that did not happen.
+  const refused = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.equal(receiptsOnRemote(s.remote, s.head), '');
+
+  // "approve" sends as it signs. The name is then taken off the remote again, as if the
+  // approval had been signed while the remote could not be reached: the merge must send it.
+  const approved = runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}sent to origin: 1 record and 1 approval\n/);
+  assert.equal(gitIn(s.repo, 'push', '--quiet', 'origin', `:refs/gotreceipts/${s.head}`).status, 0);
+  assert.equal(receiptsOnRemote(s.remote, s.head), '');
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /\n {2}sent to origin: 1 record and 1 approval\n {2}asking GitHub to merge commit/);
+  assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${short} into main)`);
+  assert.notEqual(receiptsOnRemote(s.remote, s.head), '');
+  assert.deepEqual(
+    gitIn(s.remote, 'ls-tree', '-r', '--name-only', `refs/gotreceipts/${s.head}`).stdout.trim().split('\n'),
+    ['approvals/main.json', 'approvals/main.json.sig', 'records/G1.json'],
+  );
+});
+
+test('with "travel", another clone merges with the record and the approval it gets from the remote', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  const short = s.head.slice(0, 7);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  assert.equal(runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n').status, 0);
+
+  const other = cloneOf(t, s.remote);
+
+  const result = runCli(other, ['merge', '7'], s.env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /\n {2}fetched from origin: 1 record and 1 approval\n/);
+  assert.match(result.stdout, /G1 record, passed 0\.0 hours ago, under the current policy/);
+  assert.match(result.stdout, /approved by owner, 0\.0 hours ago/);
+  assert.match(result.stdout, /\n {2}origin already holds the records and approvals of this commit\n/);
+  assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${short} into main)`);
+});
+
+test('without "travel", the merge asks the remote for nothing and sends nothing', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  assert.equal(runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n').status, 0);
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /sent to|fetched from|already holds/);
+  assert.equal(receiptsOnRemote(s.remote, s.head), '');
+});
+
+test('with "travel", a merge whose record cannot be sent still happens, and says loudly what is missing', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  // A server that takes branches, and refuses the name the records are kept under.
+  const hook = writeIn(s.remote, 'hooks/update', '#!/bin/sh\ncase "$1" in\n  refs/gotreceipts/*) echo "that name is not allowed here" >&2; exit 1 ;;\nesac\nexit 0\n');
+  chmodSync(hook, 0o755);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  const approved = runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}NOT SENT to the remote: /);
+
+  // The door was opened by what this clone holds. Sending is not a check, so the merge goes on.
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /approved by owner, 0\.0 hours ago/);
+  assert.match(result.stdout, /\n {2}NOT SENT to origin: /);
+  assert.ok(
+    result.stdout.includes(`  an audit on the remote will not find them. Send them: gotreceipts send ${s.head.slice(0, 7)}`),
+    result.stdout,
+  );
+  assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${s.head.slice(0, 7)} into main)`);
+  assert.equal(receiptsOnRemote(s.remote, s.head), '');
+});
+
+// --- after an approval, the checks on GitHub ---
+//
+// A check on GitHub that asks for the approval fails as long as the approval is not there.
+// Sending the approval starts nothing on GitHub by itself. So "approve --pr" asks GitHub to
+// start the failed runs of that commit again.
+
+/** The workflow that runs for a pull request, and the one that runs for a push, by invented numbers. */
+const FOR_PULL_REQUEST = { workflowDatabaseId: 11, event: 'pull_request' };
+const FOR_PUSH = { workflowDatabaseId: 12, event: 'push' };
+
+/**
+ * One run of the checks of the head commit, as the stand-in knows it. A higher number is a
+ * newer run: it is made that many minutes after ten o'clock.
+ */
+function checksRun(databaseId: number, status: string, conclusion: string, kind = FOR_PULL_REQUEST): Record<string, unknown> {
+  const minutes = String(databaseId % 60).padStart(2, '0');
+  return { databaseId, status, conclusion, ...kind, createdAt: `2026-01-31T10:${minutes}:00Z` };
+}
+
+/** The fields of a run the tool asks GitHub for. */
+const RUN_FIELDS = 'databaseId,status,conclusion,workflowDatabaseId,event,createdAt';
+
+/** What the tool asked GitHub about the runs of the checks. */
+function runRequests(s: Scene): string[][] {
+  return s.requests().filter((request) => request[0] === 'run');
+}
+
+function approveByNumber(s: Scene, owner: TestKey): ReturnType<typeof runCli> {
+  return runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+}
+
+/** How a run is started again by hand, as the tool says it. */
+const BY_HAND = '"Re-run failed jobs", on the page of the pull request';
+
+/**
+ * What the tool says when GitHub lists no failed run. GitHub's list can be behind, so the
+ * way by hand is named here too.
+ */
+const NOTHING_FAILED = `\n  on GitHub: no failed run of the checks of this commit was found, so nothing was started again\n      If a check there still waits for this approval: ${BY_HAND}\n`;
+
+test('with "travel", "approve --pr" starts the failed runs of the checks on GitHub again, after the approval is on the remote', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  // The run for the pull request failed, as it does while the approval is missing. The run for the push passed.
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure'), checksRun(502, 'completed', 'success', FOR_PUSH)];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(
+    approved.stdout,
+    /\n {2}sent to origin: 1 record and 1 approval\n {2}on GitHub: 1 failed run of the checks of this commit was started again\n/,
+  );
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`);
+
+  // Only the failed run was started again.
+  assert.deepEqual(runRequests(s), [
+    ['run', 'list', '--commit', s.head, '--limit', '100', '--json', RUN_FIELDS],
+    ['run', 'rerun', '501', '--failed'],
+  ]);
+  // And when it was, the remote already held the approval. A run that starts earlier would fail again.
+  const restarted = (s.state()['runs'] as Record<string, any>[]).find((run) => run['databaseId'] === 501);
+  assert.deepEqual(restarted?.['remoteHeldThen'], ['approvals/main.json', 'approvals/main.json.sig', 'records/G1.json']);
+});
+
+test('"approve --pr" counts the failed runs it started again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  // Two runs of different kinds: one for the pull request, one for the push of the same commit.
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure'), checksRun(503, 'completed', 'failure', FOR_PUSH)];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}on GitHub: 2 failed runs of the checks of this commit were started again\n/);
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [
+      ['run', 'rerun', '501', '--failed'],
+      ['run', 'rerun', '503', '--failed'],
+    ],
+  );
+});
+
+test('of several runs of one kind, only the newest counts: an older failed run is not started again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  const reruns = (): string[][] => runRequests(s).filter((request) => request[1] === 'rerun');
+
+  // The pull request was closed and opened again: two failed runs of the same kind. GitHub
+  // lists the newest first.
+  s.change((state) => {
+    state['runs'] = [checksRun(505, 'completed', 'failure'), checksRun(501, 'completed', 'failure')];
+  });
+  const twice = approveByNumber(s, owner);
+  assert.equal(twice.status, 0, twice.stdout + twice.stderr);
+  assert.match(twice.stdout, /\n {2}on GitHub: 1 failed run of the checks of this commit was started again\n/);
+  assert.deepEqual(reruns(), [['run', 'rerun', '505', '--failed']]);
+
+  // The newest run of that kind passed. The older failed one decides nothing any more.
+  s.change((state) => {
+    state['runs'] = [checksRun(507, 'completed', 'success'), checksRun(501, 'completed', 'failure')];
+  });
+  const passed = approveByNumber(s, owner);
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  assert.ok(passed.stdout.includes(NOTHING_FAILED), passed.stdout);
+  assert.deepEqual(reruns(), [['run', 'rerun', '505', '--failed']]);
+});
+
+test('a run of the checks that is still going is left alone, and "approve --pr" says what to do if it fails', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'in_progress', '')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(
+    approved.stdout.includes(
+      `\n  on GitHub: 1 run of the checks of this commit is still going, and cannot be started again before it ends\n      If it then fails for the lack of this approval: ${BY_HAND}\n`,
+    ),
+    approved.stdout,
+  );
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [],
+  );
+});
+
+test('when no run of the checks failed, "approve --pr" starts nothing again, and says so', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(502, 'completed', 'success')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(approved.stdout.includes(NOTHING_FAILED), approved.stdout);
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [],
+  );
+});
+
+test('the approval stands when GitHub cannot list the runs of the checks, or refuses to start one again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  const verdict = `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`;
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  s.change((state) => {
+    state['failRunList'] = 'HTTP 503: the service is not available';
+  });
+  const notListed = approveByNumber(s, owner);
+  assert.equal(notListed.status, 0, notListed.stdout + notListed.stderr);
+  assert.ok(
+    notListed.stdout.includes(
+      `\n  on GitHub: the runs of the checks could not be listed: HTTP 503: the service is not available\n      If a check there waits for this approval: ${BY_HAND}\n`,
+    ),
+    notListed.stdout,
+  );
+  assert.equal(lastLine(notListed.stdout), verdict);
+
+  s.change((state) => {
+    delete state['failRunList'];
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+    state['refuseRerun'] = 'run 501 cannot be rerun, its workflow file may be broken';
+  });
+  const notStarted = approveByNumber(s, owner);
+  assert.equal(notStarted.status, 0, notStarted.stdout + notStarted.stderr);
+  assert.ok(
+    notStarted.stdout.includes(
+      `\n  on GitHub: a failed run of the checks could not be started again: run 501 cannot be rerun, its workflow file may be broken\n      By hand: ${BY_HAND}\n`,
+    ),
+    notStarted.stdout,
+  );
+  assert.equal(lastLine(notStarted.stdout), verdict);
+});
+
+test('without "travel", "approve --pr" asks GitHub nothing about the checks: the approval is not on the remote', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.doesNotMatch(approved.stdout, /on GitHub:/);
+  assert.deepEqual(runRequests(s), []);
+});
+
+test('an approval that names a commit, and no pull request, asks GitHub nothing', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+  });
+
+  const approved = runCli(s.repo, ['approve', '--for', 'main', '--key', owner.file], s.env, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}sent to origin: 1 record and 1 approval\n/);
+  assert.doesNotMatch(approved.stdout, /on GitHub:/);
+  assert.deepEqual(s.requests(), []);
+});
+
+test('with "travel", an approval that could not be sent starts nothing on GitHub again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  const hook = writeIn(s.remote, 'hooks/update', '#!/bin/sh\ncase "$1" in\n  refs/gotreceipts/*) echo "that name is not allowed here" >&2; exit 1 ;;\nesac\nexit 0\n');
+  chmodSync(hook, 0o755);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure')];
+  });
+
+  const approved = approveByNumber(s, owner);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.match(approved.stdout, /\n {2}NOT SENT to the remote: /);
+  assert.doesNotMatch(approved.stdout, /on GitHub:/);
+  assert.deepEqual(runRequests(s), []);
 });
