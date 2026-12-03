@@ -20,10 +20,22 @@ import { checkSignature, signFile } from './ssh.ts';
 import { approvalText, newApproval } from './statement.ts';
 import { approvalLabel, keepApproval } from './store.ts';
 
-/** Where the approval key is looked for when no other file is named. */
-const DEFAULT_KEY = join('.ssh', 'gotreceipts_approval');
-/** The same place, the way it is written in the help and in a message. */
-const DEFAULT_KEY_SHOWN = `~/${DEFAULT_KEY.replace(/\\/g, '/')}`;
+/**
+ * Where the approval key is looked for when no other file is named: in the home folder of
+ * the person, as a whole path.
+ *
+ * It is shown as a whole path too, and never as "~/.ssh/...". "~" means the home folder only
+ * in some shells. PowerShell on Windows hands it to ssh-keygen as it is, and ssh-keygen then
+ * looks for a folder that is really named "~".
+ */
+const DEFAULT_KEY = join(homedir(), '.ssh', 'gotreceipts_approval');
+
+/**
+ * The command that makes a key at that place, in a form that works as it is typed. "-C" gives
+ * the key a label. Without it, ssh-keygen writes the user name and the name of the machine
+ * into the public half.
+ */
+const MAKE_KEY = `ssh-keygen -t ed25519 -C gotreceipts -f ${/\s/.test(DEFAULT_KEY) ? `"${DEFAULT_KEY}"` : DEFAULT_KEY}`;
 /** The word the person types to sign. A whole word, so that it is not typed by reflex. */
 const CONFIRM_WORD = 'approve';
 /** How many changed files are written out before the rest is only counted. */
@@ -49,7 +61,7 @@ export const APPROVE_USAGE = [
   '                           GitHub is asked, through the "gh" tool',
   '',
   'Options:',
-  `  --key <file>      The private key to sign with. Default: ${DEFAULT_KEY_SHOWN}`,
+  `  --key <file>      The private key to sign with. Default: ${DEFAULT_KEY}`,
   '  -h, --help        Show this help',
   '',
   'An approval counts only when the public half of the key is listed in the policy that is',
@@ -62,7 +74,8 @@ export const APPROVE_USAGE = [
   'With --pr, once the approval is on the remote, GitHub is asked to start the failed runs of',
   'the checks of that commit again. A check there that waited for the approval can then pass.',
   '',
-  'To make a key, once:   ssh-keygen -t ed25519 -f ~/.ssh/gotreceipts_approval',
+  'To make a key, once:',
+  `  ${MAKE_KEY}`,
   'Give it a passphrase. A key without one can be used by anything that runs on your machine.',
   '',
   'Exit codes: 0 = approved, 1 = not approved, 2 = the command could not run.',
@@ -138,17 +151,18 @@ function standingLines(proof: Proof, branch: string): string[] {
 
 // --- 3. the key, and the word ---
 
-type KeyChoice = { readonly ok: true; readonly file: string } | { readonly ok: false; readonly reason: string };
+type KeyChoice =
+  | { readonly ok: true; readonly file: string }
+  | { readonly ok: false; readonly reason: string; readonly whatToDo: readonly string[] };
 
 function keyFile(named: string | undefined): KeyChoice {
-  const file = named ?? join(homedir(), DEFAULT_KEY);
+  const file = named ?? DEFAULT_KEY;
   if (existsSync(file)) return { ok: true, file };
+  if (named !== undefined) return { ok: false, reason: `there is no key file "${named}"`, whatToDo: [] };
   return {
     ok: false,
-    reason:
-      named !== undefined
-        ? `there is no key file "${named}"`
-        : `there is no approval key at ${DEFAULT_KEY_SHOWN}. Make one with "ssh-keygen -t ed25519 -f ~/.ssh/gotreceipts_approval", or name another with --key`,
+    reason: `there is no approval key at ${DEFAULT_KEY}`,
+    whatToDo: [`To make one: ${MAKE_KEY}`, 'To sign with another key: --key <file>'],
   };
 }
 
@@ -273,7 +287,13 @@ function startChecksAgain(root: string, commit: string): string[] {
       `    If ${one ? 'it' : 'one'} then fails for the lack of this approval: ${BY_HAND}`,
     );
   }
-  if (lines.length === 0) lines.push('on GitHub: no failed run of the checks of this commit was found, so nothing was started again');
+  if (lines.length === 0) {
+    // GitHub's list can be behind what its pages show, so the way by hand is named here too.
+    lines.push(
+      'on GitHub: no failed run of the checks of this commit was found, so nothing was started again',
+      `    If a check there still waits for this approval: ${BY_HAND}`,
+    );
+  }
   return lines;
 }
 
@@ -321,7 +341,11 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
 
   // 4. The key.
   const key = keyFile(options.key);
-  if (!key.ok) return cannotRun(key.reason);
+  if (!key.ok) {
+    const code = cannotRun(key.reason);
+    for (const line of key.whatToDo) io.err(line);
+    return code;
+  }
 
   // 5. The person says yes, in a whole word.
   io.out('');

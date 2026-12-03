@@ -8,32 +8,44 @@ An agent will happily tell you "all tests pass". GotReceipts asks for the receip
 
 ## Status
 
-Version 0.2, "the bouncer". Version 0.1 made the receipt. This version asks for it at the door: a push or a merge of a commit without a valid record is refused.
+Version 0.3, "the lock". Version 0.1 made the receipt. Version 0.2 asked for it at the door. This version locks the gate itself, so that changing the gate is never the easy way in:
 
-Not guarded yet: the policy file itself. An agent that edits it can still loosen its own gate. That is version 0.3.
+- **The policy is read from the branch a commit wants to enter**, not from the commit. A commit that loosens the policy is judged by the policy it tried to loosen.
+- **The files of the gate are protected.** A change to one of them needs the signature of a person.
+- **A signed approval.** A branch can ask for a person's signature on every commit that enters it. An agent cannot give it.
+- **Records travel.** They can be sent to the remote. Then CI can ask the same question as the doors, and an audit can look back at what entered a branch.
 
-- `main` only moves when a release has passed every gate. That rule is the product, so this repo follows it.
+About this repo:
+
+- `main` only moves through a pull request that passed every gate and has the maintainer's signature. That rule is the product, so this repo follows it.
 - Day-to-day work happens on the `version/*` branches.
 
 ## The three doors
 
 A commit can enter a branch in three ways. Each has its own guard.
 
-| Door | Guard | Without a valid record |
+| Door | Guard | Without what the branch asks for |
 |---|---|---|
 | `git push` | A git hook | The push is refused |
 | Merging a pull request | The command `gotreceipts merge` | Nothing is merged |
 | The agent calling `gh pr merge` by itself | A Claude Code hook | The command is stopped, and the agent is told to use `gotreceipts merge` |
 
+What a branch asks for is always a record, and a signed approval where the policy says so.
+
 `gotreceipts install` puts the two hooks in place, together with a short skill that tells the agent how to work with the gate. `gotreceipts doctor` shows what is enforced in a clone, and what is not.
+
+The doors stand in one clone. With records on the remote, two more places can ask, on the remote's side: a CI job before a merge, and the audit after it. See [On the remote's side](#on-the-remotes-side).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `gotreceipts gate` | Runs the checks of one gate level on the current commit and writes a record of the result |
-| `gotreceipts verify` | Says whether a commit has a record that is good enough. Runs nothing |
-| `gotreceipts merge` | Merges a pull request on GitHub, only when its commit has its record, and only that commit |
+| `gotreceipts verify` | Says whether a commit has what a branch asks for: a record that is good enough, and an approval where one is needed. Runs nothing |
+| `gotreceipts merge` | Merges a pull request on GitHub, only when its commit has what the target branch asks for, and only that commit |
+| `gotreceipts approve` | Signs an approval: exactly this commit may enter exactly this branch. For a person, in their own terminal |
+| `gotreceipts send` | Sends the records and approvals of a commit to the remote. `gotreceipts fetch` gets them |
+| `gotreceipts audit` | Looks back at what last entered a branch, and says whether it had what the policy asked for. Meant for CI |
 | `gotreceipts install` | Puts the hooks and the skill into this clone. `gotreceipts uninstall` takes them out again |
 | `gotreceipts doctor` | Reports what is enforced in this clone, and what is not. Changes nothing |
 | `gotreceipts policy` | Checks the policy file and shows what the gate will do |
@@ -102,10 +114,11 @@ gotreceipts merge: pull request #19, feature/skill into version/0.2
 VERDICT: MERGED (pull request #19, commit 4e80974 into version/0.2)
 ```
 
-That is the tool merging one of its own pull requests. Before it asks GitHub for anything, two things must hold:
+That is the tool merging one of its own pull requests. Before it asks GitHub for anything, these must hold:
 
 1. The head commit of the pull request has a valid record, at the level of the target branch.
-2. The merged result would hold exactly the files that were tested. If the target branch has moved on, the merge is refused: bring the branch up to date, run the gate on the new commit, and merge again.
+2. Where the policy asks for an approval, the commit has a valid one for that branch.
+3. The merged result would hold exactly the files that were tested. If the target branch has moved on, the merge is refused: bring the branch up to date, run the gate on the new commit, and merge again.
 
 Then it tells GitHub to merge that commit and no other. If the pull request changed in the meantime, GitHub refuses. After the merge, the tool compares what was merged with what was tested, and says so loudly when they differ.
 
@@ -120,15 +133,155 @@ has a valid record, and then merges exactly that commit. If it refuses, do what
 its last lines say. Do not look for another way to merge.
 ```
 
-The same merge through `gh api` is stopped too, and so is `git push --no-verify`.
+The same merge through `gh api` is stopped too, and so are `git push --no-verify` and `gotreceipts approve`. Before the agent changes a protected file with its edit tools, the user is asked.
 
 - The hook knows a short list of commands, on purpose. Stopping a known command is reliable. Guessing what any shell line will do is not.
 - It is the early "no". The git hook and the merge command are the checkpoints.
 - The skill tells the agent the loop, how to read a refusal, and the rule "fix the code, never the gate". The tool enforces. The skill explains.
 
+## The lock
+
+A gate is worth something only when the one it holds back cannot change it. An agent that is blocked by a failing check has an easy way out: edit the policy until the check is gone. Version 0.3 closes that way out.
+
+### The policy comes from the target branch
+
+Every door reads the policy from the branch the commit wants to enter, as the remote has it. What the commit did to its own copy of `gotreceipts.json` does not count.
+
+```
+$ gotreceipts merge 44
+gotreceipts merge: pull request #44, feature/self-lock-policy into version/0.3
+  policy: the one on origin/version/0.3, at commit d719225
+  this commit changes the policy file. It is judged by the policy that is already on origin/version/0.3
+  1 protected file is not the same as on origin/version/0.3: gotreceipts.json
+  commit f4e6f52 needs level G1
+  G1 record, passed 0.2 hours ago, under the current policy
+  ...
+```
+
+A change to the policy is still possible. It gets in the way everything else gets in: under the rules that were there before it.
+
+### Protected files
+
+The policy lists the files that make up the gate.
+
+```json
+"protected": [".github/workflows", "scripts", "package.json"]
+```
+
+- A folder covers everything in it.
+- The policy file itself is always protected, listed or not.
+- A commit that would change a protected file on its target branch needs a signed approval, on every branch that has a level.
+
+```
+$ gotreceipts verify 944dbfb --for version/0.3
+gotreceipts verify: commit 944dbfb needs level G1
+  policy: the one on origin/version/0.3, at commit 317a50a
+  4 protected files are not the same as on origin/version/0.3: .github/workflows/audit.yml, .github/workflows/ci.yml, .github/workflows/gate.yml, .github/workflows/pull-request.yml
+  G2 record, passed 0.0 hours ago, under the current policy
+  approval: needed, because it would change 4 protected files
+  there is no approval of this commit for "version/0.3"
+VERDICT: REFUSED (commit 944dbfb has its record, and no valid approval for "version/0.3")
+An approval is the signature of an owner. They give it in their own terminal:
+  gotreceipts approve 944dbfb --for version/0.3
+```
+
+That is the tool refusing one of its own pull requests, the one that added its CI door. The checks had passed, and the commit was still refused. Passing the gate does not buy the right to change the gate.
+
+### The signed approval
+
+An approval is a small signed statement: exactly this commit may enter exactly this branch. It is signed with an SSH key, the same mechanism git uses for signed commits. The policy lists the public halves of the keys that count, and which branches ask for an approval of every commit:
+
+```json
+"tiers": [{ "branch": "main", "level": "G1", "needsApproval": true }],
+"approval": { "signers": [{ "name": "owner", "key": "ssh-ed25519 AAAA…" }] }
+```
+
+A person gives it, in their own terminal:
+
+```
+$ gotreceipts approve --pr 7
+gotreceipts approve: commit de6cd41 into "main"
+  commit: de6cd41 feat: run the tests in CI
+  policy: the one on origin/main, at commit 1bd8ec6
+  1 protected file is not the same as on origin/main: ci/build.yml
+  record: G1 record, passed 0.0 hours ago, under the current policy
+  approval: needed, because every commit that enters "main" needs one, and it would change a protected file
+  there is no approval of this commit for "main"
+  changes: 2 files are not the same as on origin/main
+    [protected] ci/build.yml
+    src/app.js
+  signers the policy lists: owner
+
+Type "approve" and press Enter to sign this. Anything else stops here.
+approve
+(ssh-keygen asks for the passphrase of the key here)
+  signed by owner
+  kept as .git/gotreceipts/approvals/de6cd41…/main.json
+  it counts for 24 hours, for this commit and this branch only
+  sent to origin: 1 record and 1 approval
+  on GitHub: 1 failed run of the checks of this commit was started again
+VERDICT: APPROVED (commit de6cd41 into "main", by owner)
+```
+
+- It shows what is about to be approved, with the protected files marked, before anything is signed.
+- It waits for the whole word `approve`. Then `ssh-keygen` asks for the passphrase of the key. The tool never sees it.
+- The new signature is checked the way every door will check it, before it is kept.
+- An approval counts for one commit and one branch, and for 24 hours unless the policy says otherwise. A new commit needs a new one.
+- The signers that count are the ones the policy on the target branch lists. A commit cannot add its own key and then sign for itself.
+
+To make a key, once:
+
+```
+ssh-keygen -t ed25519 -C gotreceipts -f <your home folder>/.ssh/gotreceipts_approval
+```
+
+- Give it a passphrase. A key without one can be used by anything that runs on your machine, and that includes the agent.
+- Write the home folder out in full, for example `C:\Users\you\.ssh\gotreceipts_approval`. `~` is not understood everywhere: PowerShell on Windows hands it to `ssh-keygen` as it is. `gotreceipts approve --help` shows the command with the right path for your machine.
+- The policy takes the first two words of the `.pub` file: the type and the key.
+
+### Records that travel
+
+A record lives inside the `.git` folder of the clone that made it. With `"travel": true` in the policy, the push hook, `approve` and `merge` also send records and approvals to the remote. `gotreceipts send` and `gotreceipts fetch` do the same by hand.
+
+- On the remote they are kept under a name of their own, `refs/gotreceipts/<commit>`. That is not a branch and not a tag. A normal clone does not download it.
+- Nothing is believed because it was fetched. A fetched record is judged like one made in the clone. A fetched approval counts only when its signature is by a key the policy on the target branch lists.
+- What is sent is what the files hold. A record: the commit, the level, the checks with their commands and results, the times, and the system and Node version it ran on. An approval: the commit, the branch, the time, and the signature. On a public repository, all of it is public.
+
+### On the remote's side
+
+With records on the remote, the question of the doors can be asked in a place the agent has no hand in.
+
+**Before a merge: a CI job.** Two commands, in a job that runs for pull requests:
+
+```
+gotreceipts fetch <head commit of the pull request>
+gotreceipts verify <head commit> --for <target branch>
+```
+
+Make that job part of a check your branch rules require. Then the merge button on GitHub waits for the record, and for the signature where one is asked. The workflow of this repo is [`pull-request.yml`](.github/workflows/pull-request.yml).
+
+A pull request that needs a signature fails that job until it is signed. `gotreceipts approve --pr <number>` sends the approval, and then asks GitHub to start the failed runs of that commit again. A run that is still going cannot be started again. The command says so, and names the way by hand.
+
+**After a merge: the audit.**
+
+```
+$ gotreceipts audit version/0.3 --since 317a50a
+gotreceipts audit: what entered "version/0.3" on origin after commit 317a50a
+  9c6f66a merged commit 944dbfb: OK
+      policy: the one "version/0.3" held before, at commit 317a50a
+      4 protected files are not the same as on "version/0.3" before: .github/workflows/audit.yml, .github/workflows/ci.yml, .github/workflows/gate.yml, .github/workflows/pull-request.yml
+      record: G2 record, passed 0.6 hours before, as level G1 asked
+      approval: by roee3x, 0.2 hours before. Needed because it would change 4 protected files
+VERDICT: PASS (the entry into "version/0.3" had what the policy asked for)
+```
+
+That is the first audit that ran in this repo's CI, on the merge of the pull request that was refused above. In between, the maintainer signed.
+
+The audit judges one move of a branch, by the policy the branch held before the move. The newest commit must have come in through the merge door or the push door: with a record that was made before the merge, and with an approval where one was needed. It stops nothing. A merge that went around the tool turns the run red. The workflow of this repo is [`audit.yml`](.github/workflows/audit.yml).
+
 ## The policy file
 
-One file, `gotreceipts.json`, at the top of the repository. It says which checks belong to which level, and which level a commit needs before it may enter a branch.
+One file, `gotreceipts.json`, at the top of the repository. It says which checks belong to which level, which level a commit needs before it may enter a branch, which files are protected, and whose signature counts.
 
 ```json
 {
@@ -151,15 +304,21 @@ One file, `gotreceipts.json`, at the top of the repository. It says which checks
     }
   ],
   "tiers": [
-    { "branch": "main", "level": "G1" },
+    { "branch": "main", "level": "G1", "needsApproval": true },
     { "branch": "feature/*", "level": "G0" }
-  ]
+  ],
+  "protected": [".github/workflows", "package.json"],
+  "approval": {
+    "signers": [{ "name": "owner", "key": "ssh-ed25519 AAAA…" }]
+  },
+  "travel": true
 }
 ```
 
 - A level also runs every check of the levels before it.
 - A check can say what its output must show: a line that must appear, and a count that must reach a minimum. Exit code `0` alone is not trusted.
 - A setting the tool does not know is an error. It is never skipped in silence.
+- `protected`, `approval` and `travel` can be left out. Without a signer, nothing asks for a signature. The policy is still read from the target branch.
 
 ## What the gate will not accept
 
@@ -170,37 +329,51 @@ One file, `gotreceipts.json`, at the top of the repository. It says which checks
 
 ## When a receipt counts
 
-`gotreceipts verify`, the push hook and the merge command all ask the same question. A commit is accepted only when all of these hold:
+`gotreceipts verify`, the push hook, the merge command and the audit all ask the same question. A commit is accepted only when all of these hold:
 
 1. The record is of this exact commit.
 2. It passed.
 3. Its level is the needed one, or a higher one.
-4. It was made under the policy as it is now.
+4. It was made under the policy that is on the target branch.
 5. It is still fresh: 24 hours, unless the policy says otherwise.
 6. No newer run of the same commit failed a check that the level needs. A flaky check cannot be re-run until it passes once.
+
+And where an approval is needed:
+
+7. It is of this exact commit, for this exact branch.
+8. Its signature is by a key the policy on the target branch lists.
+9. It is still fresh: 24 hours, unless the policy says otherwise.
 
 ## What it does not stop
 
 A gate that hides its limits is worse than no gate. `gotreceipts doctor` prints its own list in every clone. This is the full one:
 
 - **`git push --no-verify`, typed by a person.** That option skips every git hook. Git is built that way.
-- **The merge button on GitHub.** It does not pass through the tool. Branch rules with a required CI check cover that door.
+- **The merge button on GitHub**, or a merge by a command the agent hook does not know, such as a script or an alias. A required CI check that asks the door covers the button. The audit names such a merge afterwards.
 - **A clone where `gotreceipts install` never ran.** Hooks do not come with a clone.
-- **A record written by hand.** A record is a plain file inside the `.git` folder. It is evidence that a later step can check. It is not protection against someone who forges it on purpose.
-- **A policy file that was edited.** The policy is read from the working folder.
-- **A merge by a command the agent hook does not know**, such as a script or an alias.
-- **Other coding agents, in part.** The git hook and the merge command work whoever pushes or merges. The agent hook and the skill are for Claude Code only.
+- **A record written by hand.** A record is a plain file inside the `.git` folder. It shows that an entry went through the tool. It is not protection against someone who forges it on purpose. An approval is a signature, and that cannot be made up.
+- **A key that is not kept well.** An approval made with a key that needs no passphrase, or that sits unlocked in the background, can be made by whatever runs on that machine. The signature is as strong as the key is kept.
+- **A protected file that is changed by a shell command.** The agent hook sees only the edit tools. Such a change is still named, and refused without an approval, by the push hook and the merge command.
+- **Other coding agents, in part.** The git hook, the merge command and the approval work whoever pushes or merges. The agent hook and the skill are for Claude Code only.
 
-A guard on the policy file, signed approval, and a CI job that re-runs the gate are planned for version 0.3.
+And on the remote's side:
+
+- **A pull request runs the CI files, and the tool, as the pull request itself has them.** One that edits them can take the door check out of its own run. The doors in the maintainer's clone still refuse it, because a change to the CI files is a change to a protected file. GitHub can also run the checks of a pull request with the files of the target branch. This repo does not do that yet.
+- **A check on GitHub belongs to a commit, and not to a pull request.** When the same commit is offered to two branches, they share the check. The merge command asks for each target on its own.
+- **A pull request from a fork cannot send records.** The maintainer runs the gate on that commit and sends the record.
+- **A private repository needs a sign-in for `gotreceipts fetch` in CI.**
 
 ## This repo uses it on itself
 
 The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the real one.
 
-- CI builds the tool and then runs `gotreceipts gate` with it, on Linux and Windows, and reads the record back with `gotreceipts verify`.
+- **The lock is on.** One signer, the maintainer. Protected: the CI workflows, the `scripts` folder, `.npmrc`, `package.json`, and the policy file itself. Every commit that enters `main` needs the maintainer's signature. Records and approvals travel.
+- **Every push:** CI builds the tool and then runs `gotreceipts gate` with it, on Linux and Windows, and reads the record back with `gotreceipts verify`.
+- **Every pull request:** CI runs the same gate on the merged result, and asks the door. The one check the branch rules require passes only when both passed.
+- **After every merge** into `main`, `develop` or a `version/*` branch: CI runs `gotreceipts audit`.
 - The hooks and the skill are installed in the maintainer's clone, so every push passes the push hook.
-- Since version 0.2, pull requests into `develop` and the `version/*` branches are merged with `gotreceipts merge`.
-- Merges into `main` are made by the maintainer on GitHub, behind branch rules and a required CI check.
+- Pull requests into `develop` and the `version/*` branches are merged with `gotreceipts merge`.
+- Merges into `main` are made by the maintainer, after signing the approval.
 
 | Level | Adds | Runs |
 |---|---|---|
@@ -210,7 +383,7 @@ The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the 
 
 ## Install
 
-It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`).
+It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`). Approvals need `ssh-keygen`, which comes with OpenSSH.
 
 ```
 npm install -g gotreceipts
@@ -239,7 +412,6 @@ node dist/cli.js --help
 
 ## What comes next
 
-- **0.3, the lock.** A guard on the gate's own configuration, so that "fix the gate" is never the easy way to go green. The owner's signed approval on the branches that matter. A CI job that re-runs the gate.
 - **0.4, the stacks.** Ready-made policies for pnpm and Turborepo, Python, and Unity.
 
 ## How this is built
