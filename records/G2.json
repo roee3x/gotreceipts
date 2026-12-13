@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "tool": {
+    "name": "gotreceipts",
+    "version": "0.4.0"
+  },
+  "commit": "6924116b059c23b2006a69e816e39640bde0963e",
+  "tree": "6c8ed3ea1e45d88df5bf0f387ead72948b9a17ad",
+  "branch": "feature/level-with-develop",
+  "level": "G2",
+  "policyId": "sha256:727f1dd70d7ef57bd07c1b7026d54d5a0804f1b6f18db1640e07cff41fa10fe6",
+  "result": "pass",
+  "reason": "all 5 checks passed",
+  "startedAt": "2026-12-13T17:36:36.524Z",
+  "finishedAt": "2026-12-13T17:38:41.210Z",
+  "checks": [
+    {
+      "name": "types",
+      "command": "npm run check",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 571,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 974,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "tests",
+      "command": "npm test",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 118287,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "package",
+      "command": "npm run smoke",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 4476,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "private-words",
+      "command": "node dist/cli.js words",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 377,
+      "reason": "exit code 0"
+    }
+  ],
+  "platform": {
+    "os": "win32",
+    "arch": "x64",
+    "node": "v24.13.0"
+  }
+}
