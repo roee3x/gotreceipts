@@ -3,9 +3,11 @@ import { auditCommand } from './audit/command.ts';
 import { EXIT, type ExitCode } from './exit-codes.ts';
 import { gateCommand } from './gate/command.ts';
 import { hookCommand } from './hook/command.ts';
+import { initCommand } from './init/command.ts';
 import { doctorCommand, installCommand, uninstallCommand } from './install/command.ts';
 import { mergeCommand } from './merge/command.ts';
 import { policyCommand } from './policy/command.ts';
+import { resultsCommand } from './results/command.ts';
 import { fetchCommand, sendCommand } from './travel/command.ts';
 import { readVersion } from './version.ts';
 import { verifyCommand } from './verify/command.ts';
@@ -36,9 +38,11 @@ const COMMANDS: readonly Command[] = [
   { name: 'fetch', summary: 'Get the records and approvals the remote holds for a commit', run: fetchCommand },
   { name: 'gate', summary: 'Run the checks of a gate level on the current commit', run: gateCommand },
   { name: 'hook', summary: 'The entry points git and the coding agent call. Not run by hand', run: hookCommand },
+  { name: 'init', summary: 'Write the first policy file of a project, from a ready-made stack', run: initCommand },
   { name: 'install', summary: 'Put the hooks of this tool into this clone', run: installCommand },
   { name: 'merge', summary: 'Merge a pull request on GitHub, only when its commit has its record', run: mergeCommand },
   { name: 'policy', summary: 'Check gotreceipts.json and show what the gate will do', run: policyCommand },
+  { name: 'results', summary: 'Read a test result file, and fail when a test failed or none ran', run: resultsCommand },
   { name: 'send', summary: 'Send the records and approvals of a commit to the remote', run: sendCommand },
   { name: 'uninstall', summary: 'Remove the hooks again', run: uninstallCommand },
   { name: 'verify', summary: 'Say whether a commit has a record that satisfies a gate level', run: verifyCommand },

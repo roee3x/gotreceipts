@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "levels": [
+    {
+      "name": "G0",
+      "checks": [
+        {
+          "name": "lint",
+          "run": "echo No lint command yet. Put your own command in gotreceipts.json, in the check named lint. && exit 1",
+          "timeoutMinutes": 5
+        },
+        {
+          "name": "tests",
+          "run": "echo No test command yet. Put your own command in gotreceipts.json, in the check named tests. && exit 1",
+          "timeoutMinutes": 15
+        }
+      ]
+    },
+    {
+      "name": "G1",
+      "checks": [
+        {
+          "name": "build",
+          "run": "echo No build command yet. Put your own command in gotreceipts.json, in the check named build. && exit 1",
+          "timeoutMinutes": 15
+        }
+      ]
+    }
+  ],
+  "tiers": [
+    { "branch": "main", "level": "G1" },
+    { "branch": "*", "level": "G0" }
+  ],
+  "record": { "maxAgeHours": 24 },
+  "protected": [".github/workflows"]
+}

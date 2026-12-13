@@ -1,7 +1,8 @@
 name: Gate
 
-# The gate job, written once. No event starts this file by itself:
-# ci.yml calls it for every push, and pull-request.yml for every pull request.
+# The gate job and the trial of the sample projects, each written once. No event starts
+# this file by itself: ci.yml calls it for every push, and pull-request.yml for every
+# pull request.
 on:
   workflow_call:
 
@@ -50,3 +51,55 @@ jobs:
       # The gate wrote a record for this commit. This reads it back and checks it.
       - name: Verify the record
         run: node dist/cli.js verify --level G1
+
+  # The sample projects in examples/, tried for real. A stack is a ready-made policy for one
+  # kind of project, and a policy that never ran on such a project is a guess. With each
+  # sample the script does what a user would do: "gotreceipts init", then "gotreceipts gate".
+  #
+  # The Unity sample is left out by name: these machines have no Unity Editor. It is tried
+  # on the maintainer's machine. The last line of the script names what was not tried.
+  examples:
+    name: Sample projects, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Python, for the Python sample
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      # An exact version, like every other tool here.
+      - name: Set up pnpm, for the pnpm and Turborepo sample
+        run: npm install --global pnpm@12.29.0
+
+      - name: Show the tools the samples run with
+        shell: bash
+        run: |
+          node --version
+          python --version
+          pnpm --version
+
+      - name: Install the locked dependencies
+        run: npm ci
+
+      - name: Build the tool
+        run: npm run build
+
+      # Each sample installs its own dependencies. What they are is in examples/trials.json.
+      - name: Try every sample project that can run here
+        run: node scripts/try-examples.ts --without unity
