@@ -1,0 +1,21 @@
+{
+  "name": "@sample/greeting",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/greeting.d.ts",
+      "default": "./dist/greeting.js"
+    }
+  },
+  "scripts": {
+    "lint": "biome lint .",
+    "check-types": "tsc -p tsconfig.json",
+    "test": "node --test",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5"
+  }
+}

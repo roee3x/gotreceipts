@@ -1,0 +1,17 @@
+
+   • turbo 2.11.14
+   • Packages in scope: @sample/greeting, @sample/hello
+   • Running check-types in 2 packages
+   • Remote caching disabled
+
+@sample/greeting:check-types: cache bypass, force executing a234e8490dcebbba
+@sample/greeting:build: cache bypass, force executing 7407d1262a75124c
+@sample/greeting:check-types: $ tsc -p tsconfig.json
+@sample/greeting:build: $ tsc -p tsconfig.build.json
+@sample/hello:check-types: cache bypass, force executing 89229e5eca3a8d3b
+@sample/hello:check-types: $ tsc -p tsconfig.json
+
+ Tasks:    3 successful, 3 total
+Cached:    0 cached, 3 total
+  Time:    1.42s 
+

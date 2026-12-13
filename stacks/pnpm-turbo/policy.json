@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "levels": [
+    {
+      "name": "G0",
+      "checks": [
+        {
+          "name": "lint",
+          "run": "pnpm turbo run lint --force",
+          "timeoutMinutes": 10,
+          "expect": {
+            "output": "Cached:\\s+0 cached",
+            "count": { "pattern": "Tasks:\\s+(\\d+) successful", "atLeast": 1 }
+          }
+        },
+        {
+          "name": "types",
+          "run": "pnpm turbo run check-types --force",
+          "timeoutMinutes": 10,
+          "expect": {
+            "output": "Cached:\\s+0 cached",
+            "count": { "pattern": "Tasks:\\s+(\\d+) successful", "atLeast": 1 }
+          }
+        },
+        {
+          "name": "tests",
+          "run": "pnpm turbo run test --force",
+          "timeoutMinutes": 20,
+          "expect": {
+            "output": "Cached:\\s+0 cached",
+            "count": { "pattern": "Tasks:\\s+(\\d+) successful", "atLeast": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "G1",
+      "checks": [
+        {
+          "name": "build",
+          "run": "pnpm turbo run build --force",
+          "timeoutMinutes": 20,
+          "expect": {
+            "output": "Cached:\\s+0 cached",
+            "count": { "pattern": "Tasks:\\s+(\\d+) successful", "atLeast": 1 }
+          }
+        }
+      ]
+    }
+  ],
+  "tiers": [
+    { "branch": "main", "level": "G1" },
+    { "branch": "*", "level": "G0" }
+  ],
+  "record": { "maxAgeHours": 24 },
+  "protected": [".github/workflows", "package.json", "*/package.json", "pnpm-workspace.yaml", "turbo.json", ".npmrc"]
+}

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="3" result="Passed" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.0343409">
+  <test-suite type="TestSuite" id="1000" name="Sample Greeting" fullname="Sample Greeting" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.034341" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <test-suite type="Assembly" id="1005" name="Sample.Greeting.EditModeTests.dll" fullname="C:/work/sample-greeting/Library/ScriptAssemblies/Sample.Greeting.EditModeTests.dll" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.025802" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="1000" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <test-suite type="TestSuite" id="1006" name="Sample" fullname="Sample" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.025097" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1007" name="Tests" fullname="Sample.Tests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.024743" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestFixture" id="1001" name="GreetingTests" fullname="Sample.Tests.GreetingTests" classname="Sample.Tests.GreetingTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.023336" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-case id="1002" name="ANameIsGreeted" fullname="Sample.Tests.GreetingTests.ANameIsGreeted" methodname="ANameIsGreeted" classname="Sample.Tests.GreetingTests" runstate="Runnable" seed="338796084" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.011072" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+            </test-case>
+            <test-case id="1004" name="NoNameGreetsEverybody" fullname="Sample.Tests.GreetingTests.NoNameGreetsEverybody" methodname="NoNameGreetsEverybody" classname="Sample.Tests.GreetingTests" runstate="Runnable" seed="1881259260" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.000244" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+            </test-case>
+            <test-case id="1003" name="SpacesAroundANameAreLeftOut" fullname="Sample.Tests.GreetingTests.SpacesAroundANameAreLeftOut" methodname="SpacesAroundANameAreLeftOut" classname="Sample.Tests.GreetingTests" runstate="Runnable" seed="177429981" result="Passed" start-time="2026-12-13 16:16:35Z" end-time="2026-12-13 16:16:35Z" duration="0.000195" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+              <output><![CDATA[Saving results to: C:\work\sample-greeting\TestResults\results.xml
+]]></output>
+            </test-case>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

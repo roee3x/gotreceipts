@@ -81,8 +81,11 @@ function closingLines(policy: Policy): string[] {
   ];
 }
 
-/** Shows what the gate will do under a policy: one block per section, with an empty line between them. */
-function describe(io: Io, policy: Policy): void {
+/**
+ * Shows what the gate will do under a policy: one block per section, with an empty line between them.
+ * "init" shows the policy it wrote the same way.
+ */
+export function showPolicy(io: Io, policy: Policy): void {
   const blocks = [[`Policy id: ${policyId(policy)}`], levelLines(policy), branchLines(policy), protectedLines(policy), approvalLines(policy), closingLines(policy)];
   for (const [index, block] of blocks.entries()) {
     if (index > 0) io.out('');
@@ -110,7 +113,7 @@ export async function policyCommand(args: readonly string[], io: Io): Promise<Ex
     }
     io.out(`The policy on ${target.shown}, at commit ${shortId(target.commit)}, is valid.`);
     io.out(`A commit that wants to enter "${options.for}" is judged by it.`);
-    describe(io, committed.policy);
+    showPolicy(io, committed.policy);
     return EXIT.PASS;
   }
 
@@ -119,6 +122,6 @@ export async function policyCommand(args: readonly string[], io: Io): Promise<Ex
   if (!loaded.ok) return cannotRun(...loaded.errors);
 
   io.out('The policy is valid.');
-  describe(io, loaded.policy);
+  showPolicy(io, loaded.policy);
   return EXIT.PASS;
 }
