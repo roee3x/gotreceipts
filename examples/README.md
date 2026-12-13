@@ -5,6 +5,7 @@ One small project for each stack. A stack is a ready-made policy for one kind of
 | Sample | Its stack | What it is |
 |---|---|---|
 | [`pnpm-turbo`](pnpm-turbo/README.md) | [pnpm and Turborepo](../stacks/pnpm-turbo/README.md) | A workspace of two TypeScript packages |
+| [`python`](python/README.md) | [Python](../stacks/python/README.md) | A package with one function and its tests |
 
 ## The rules of this folder
 

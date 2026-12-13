@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "levels": [
+    {
+      "name": "G0",
+      "checks": [
+        { "name": "lint", "run": "python -m ruff check .", "timeoutMinutes": 5 },
+        {
+          "name": "tests",
+          "run": "python -m pytest",
+          "timeoutMinutes": 20,
+          "expect": { "count": { "pattern": "(\\d+) passed", "atLeast": 1 } }
+        }
+      ]
+    },
+    {
+      "name": "G1",
+      "checks": [
+        {
+          "name": "audit",
+          "run": "python -m pip_audit --progress-spinner off",
+          "timeoutMinutes": 10,
+          "expect": { "output": "No known vulnerabilities found" }
+        }
+      ]
+    }
+  ],
+  "tiers": [
+    { "branch": "main", "level": "G1" },
+    { "branch": "*", "level": "G0" }
+  ],
+  "record": { "maxAgeHours": 24 },
+  "protected": [".github/workflows", "*pyproject.toml", "*ruff.toml", "*pytest.ini", "*pytest.toml", "tox.ini", "setup.cfg"]
+}
