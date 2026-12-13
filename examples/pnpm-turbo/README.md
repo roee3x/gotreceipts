@@ -34,4 +34,4 @@ gotreceipts gate
 - The gate runs on a commit, so everything is committed first.
 - On `main` the gate runs all four checks. The last line is `VERDICT: PASS`.
 
-`scripts/try-examples.ts` does exactly this on every push, on Linux and on Windows.
+CI does the same with `scripts/try-examples.ts` on every push, on Linux and on Windows.
