@@ -8,17 +8,71 @@ An agent will happily tell you "all tests pass". GotReceipts asks for the receip
 
 ## Status
 
-Version 0.3, "the lock". Version 0.1 made the receipt. Version 0.2 asked for it at the door. This version locks the gate itself, so that changing the gate is never the easy way in:
+Version 0.4, "the stacks". Version 0.1 made the receipt. Version 0.2 asked for it at the door. Version 0.3 locked the gate itself. This version makes the first step short:
 
-- **The policy is read from the branch a commit wants to enter**, not from the commit. A commit that loosens the policy is judged by the policy it tried to loosen.
-- **The files of the gate are protected.** A change to one of them needs the signature of a person.
-- **A signed approval.** A branch can ask for a person's signature on every commit that enters it. An agent cannot give it.
-- **Records travel.** They can be sent to the remote. Then CI can ask the same question as the doors, and an audit can look back at what entered a branch.
+- **`gotreceipts init` writes the first policy file.** It looks at the project, says what kind it is, and writes a ready-made policy for it. When it cannot tell, it does not guess.
+- **Three stacks.** A stack is a ready-made policy for one kind of project: pnpm with Turborepo, Python, and Unity. Each one ran on a real sample project before it was shipped, and each has a page that says what its checks prove, and what they do not.
+- **A reader for test result files.** `gotreceipts results` counts the tests in a result file by itself, and fails when none ran.
 
 About this repo:
 
 - `main` only moves through a pull request that passed every gate and has the maintainer's signature. That rule is the product, so this repo follows it.
 - Day-to-day work happens on the `version/*` branches.
+
+## Start in one minute
+
+```
+npm install -g gotreceipts
+```
+
+Then, in the repository of your project:
+
+```
+gotreceipts init
+gotreceipts install
+git add gotreceipts.json
+git commit -m "add the merge gate"
+gotreceipts gate
+```
+
+- `init` looks at the project and writes the policy file, `gotreceipts.json`. It says what it saw: `gotreceipts init: this is a python project (it has pyproject.toml).` Then it shows what the gate will do with that policy.
+- `install` puts the hooks into this clone. From then on a push needs a record.
+- The gate runs on a commit, so the policy is committed first.
+- `gate` runs the checks and writes the record. Its last line is the answer: `VERDICT: PASS (level G1, commit 88f9e76)`.
+
+`init` does not guess. When no stack recognises the project, or more than one does, it writes nothing, lists the stacks, and asks for one by name: `gotreceipts init --stack <name>`. A policy file that is already there is never overwritten.
+
+The policy it writes lists no signer. Until a key is added to it, nothing asks for a signature. [The lock](#the-lock) says how to close it.
+
+## The stacks
+
+A stack is a folder in [`stacks/`](stacks): a policy, the files a project is recognised by, and a page.
+
+| Stack | For | `init` recognises it by | Its checks |
+|---|---|---|---|
+| [`pnpm-turbo`](stacks/pnpm-turbo/README.md) | Web projects with pnpm and Turborepo | `pnpm-lock.yaml` and `turbo.json` | `lint`, `types`, `tests`, `build` |
+| [`python`](stacks/python/README.md) | Python projects with ruff, pytest and pip-audit | `pyproject.toml` | `lint`, `tests`, `audit` |
+| [`unity`](stacks/unity/README.md) | Unity projects, tested through the Unity command line tool | `ProjectSettings/ProjectVersion.txt` | `edit-mode-tests`, `play-mode-tests` |
+| [`generic`](stacks/generic/README.md) | Any other project | Nothing. Ask for it: `--stack generic` | Empty slots for your own commands |
+
+`gotreceipts init --list` shows the same list.
+
+**No check trusts exit code `0` alone.** Each of these tools has a way to end well although nothing was checked, and each stack closes it:
+
+| Tool | Ends with exit code `0` when | What the stack asks for |
+|---|---|---|
+| Turborepo | The result came from its cache, or no package has the task | A forced run, `0 cached`, and at least one successful task |
+| pytest | Every test was skipped | At least one passed test |
+| Unity | The project has no test at all. Its result file even says "Passed" | `gotreceipts results` counts the tests itself: at least one ran, none failed |
+
+**The limits, in one line each.** The page of each stack has the rest.
+
+- `pnpm-turbo` counts tasks, not tests. What a task runs is the script in `package.json`, so those files are protected.
+- `python` asks the internet in its last check, the audit. It does not check types.
+- `unity` needs a machine that has Unity, and a machine of GitHub has none. So its records travel, and CI asks for the record instead of running the tests again.
+- `generic` checks nothing until its slots are filled.
+
+**Each stack ran before it was shipped.** [`examples/`](examples) holds one small project for each. A script copies it out of this repository, lets `init` write its policy, and runs the gate on it. CI does that for pnpm and Python on Linux and Windows, on every push. The Unity sample is tried on a machine that has Unity, and CI tests its policy on result files that real runs of Unity wrote.
 
 ## The three doors
 
@@ -40,6 +94,7 @@ The doors stand in one clone. With records on the remote, two more places can as
 
 | Command | What it does |
 |---|---|
+| `gotreceipts init` | Writes the first policy file of a project, from the stack that fits it. Never overwrites one |
 | `gotreceipts gate` | Runs the checks of one gate level on the current commit and writes a record of the result |
 | `gotreceipts verify` | Says whether a commit has what a branch asks for: a record that is good enough, and an approval where one is needed. Runs nothing |
 | `gotreceipts merge` | Merges a pull request on GitHub, only when its commit has what the target branch asks for, and only that commit |
@@ -49,6 +104,7 @@ The doors stand in one clone. With records on the remote, two more places can as
 | `gotreceipts install` | Puts the hooks and the skill into this clone. `gotreceipts uninstall` takes them out again |
 | `gotreceipts doctor` | Reports what is enforced in this clone, and what is not. Changes nothing |
 | `gotreceipts policy` | Checks the policy file and shows what the gate will do |
+| `gotreceipts results` | Reads a test result file (NUnit or JUnit), counts the tests by itself, and fails when a test failed or none ran. Made for use inside a check |
 | `gotreceipts words` | Fails if a file, a file path or a commit message contains a word from your private list |
 
 Every command answers with one of three exit codes: `0` pass, `1` refused, `2` could not run. "Could not run" is never treated as a pass.
@@ -315,6 +371,7 @@ One file, `gotreceipts.json`, at the top of the repository. It says which checks
 }
 ```
 
+- `gotreceipts init` writes this file for a project it recognises. See [The stacks](#the-stacks).
 - A level also runs every check of the levels before it.
 - A check can say what its output must show: a line that must appear, and a count that must reach a minimum. Exit code `0` alone is not trusted.
 - A setting the tool does not know is an error. It is never skipped in silence.
@@ -369,6 +426,7 @@ The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the 
 
 - **The lock is on.** One signer, the maintainer. Protected: the CI workflows, the `scripts` folder, `.npmrc`, `package.json`, and the policy file itself. Every commit that enters `main` needs the maintainer's signature. Records and approvals travel.
 - **Every push:** CI builds the tool and then runs `gotreceipts gate` with it, on Linux and Windows, and reads the record back with `gotreceipts verify`.
+- **Every push, too:** CI copies each sample project out of the repository, lets `gotreceipts init` write its policy, and runs the gate on it, on Linux and Windows. The Unity sample is left out by name, because those machines have no Unity.
 - **Every pull request:** CI runs the same gate on the merged result, and asks the door. The one check the branch rules require passes only when both passed.
 - **After every merge** into `main`, `develop` or a `version/*` branch: CI runs `gotreceipts audit`.
 - The hooks and the skill are installed in the maintainer's clone, so every push passes the push hook.
@@ -390,7 +448,7 @@ npm install -g gotreceipts
 gotreceipts --help
 ```
 
-To use it on a repository of your own, add a `gotreceipts.json` at its top, and run this in it:
+To use it on a repository of your own, run `gotreceipts init` in it, or write a `gotreceipts.json` by hand. Then:
 
 ```
 gotreceipts install
@@ -412,7 +470,7 @@ node dist/cli.js --help
 
 ## What comes next
 
-- **0.4, the stacks.** Ready-made policies for pnpm and Turborepo, Python, and Unity.
+- **0.5, Docker.** Checks that run inside an image that is built from the exact commit.
 
 ## How this is built
 
