@@ -1,0 +1,8 @@
+{
+  "summary": "Python projects with ruff, pytest and pip-audit",
+  "recognisedBy": ["pyproject.toml"],
+  "notes": [
+    "The checks start the tools as python -m ruff, python -m pytest and python -m pip_audit. Switch on the virtual environment of the project first.",
+    "The last check, audit, asks the internet for known security problems."
+  ]
+}
