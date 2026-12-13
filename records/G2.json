@@ -11,8 +11,8 @@
   "policyId": "sha256:727f1dd70d7ef57bd07c1b7026d54d5a0804f1b6f18db1640e07cff41fa10fe6",
   "result": "pass",
   "reason": "all 5 checks passed",
-  "startedAt": "2026-12-03T12:51:05.744Z",
-  "finishedAt": "2026-12-03T12:53:48.363Z",
+  "startedAt": "2026-12-13T15:19:59.451Z",
+  "finishedAt": "2026-12-13T15:23:04.039Z",
   "checks": [
     {
       "name": "types",
@@ -20,7 +20,7 @@
       "status": "pass",
       "exitCode": 0,
       "timedOut": false,
-      "durationMs": 1526,
+      "durationMs": 1232,
       "reason": "exit code 0"
     },
     {
@@ -29,7 +29,7 @@
       "status": "pass",
       "exitCode": 0,
       "timedOut": false,
-      "durationMs": 1328,
+      "durationMs": 1641,
       "reason": "exit code 0"
     },
     {
@@ -38,7 +38,7 @@
       "status": "pass",
       "exitCode": 0,
       "timedOut": false,
-      "durationMs": 152212,
+      "durationMs": 172947,
       "reason": "exit code 0"
     },
     {
@@ -47,7 +47,7 @@
       "status": "pass",
       "exitCode": 0,
       "timedOut": false,
-      "durationMs": 7164,
+      "durationMs": 8332,
       "reason": "exit code 0"
     },
     {
@@ -56,7 +56,7 @@
       "status": "pass",
       "exitCode": 0,
       "timedOut": false,
-      "durationMs": 379,
+      "durationMs": 432,
       "reason": "exit code 0"
     }
   ],
