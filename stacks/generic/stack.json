@@ -1,0 +1,8 @@
+{
+  "summary": "Any project. Empty slots for your own commands",
+  "recognisedBy": [],
+  "notes": [
+    "Every check of this policy fails until you put your own command in it.",
+    "A slot you do not need can be deleted. The first level must keep at least one check."
+  ]
+}
