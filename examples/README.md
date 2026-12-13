@@ -2,7 +2,9 @@
 
 One small project for each stack. A stack is a ready-made policy for one kind of project, and a policy that never ran on such a project is a guess. These are the projects the policies run on.
 
-There is no sample yet. The first one comes with the first stack that is made for one kind of project.
+| Sample | Its stack | What it is |
+|---|---|---|
+| [`pnpm-turbo`](pnpm-turbo/README.md) | [pnpm and Turborepo](../stacks/pnpm-turbo/README.md) | A workspace of two TypeScript packages |
 
 ## The rules of this folder
 

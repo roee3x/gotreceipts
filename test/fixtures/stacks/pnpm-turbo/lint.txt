@@ -1,0 +1,17 @@
+
+   • turbo 2.11.14
+   • Packages in scope: @sample/greeting, @sample/hello
+   • Running lint in 2 packages
+   • Remote caching disabled
+
+@sample/greeting:lint: cache bypass, force executing 1d78261574cfb06d
+@sample/hello:lint: cache bypass, force executing e8d1232b92a502b7
+@sample/hello:lint: $ biome lint .
+@sample/greeting:lint: $ biome lint .
+@sample/hello:lint: Checked 6 files in 10ms. No fixes applied.
+@sample/greeting:lint: Checked 5 files in 10ms. No fixes applied.
+
+ Tasks:    2 successful, 2 total
+Cached:    0 cached, 2 total
+  Time:    1.934s 
+

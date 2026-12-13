@@ -1,0 +1,3 @@
+  x Missing tasks in project
+  `->   x Could not find task `no-such-task` in project
+
