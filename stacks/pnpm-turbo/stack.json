@@ -1,0 +1,8 @@
+{
+  "summary": "Web projects with pnpm and Turborepo",
+  "recognisedBy": ["pnpm-lock.yaml", "turbo.json"],
+  "notes": [
+    "The checks run the Turborepo tasks lint, check-types, test and build. Rename them in gotreceipts.json when yours have other names.",
+    "Install the dependencies before the first run: pnpm install"
+  ]
+}

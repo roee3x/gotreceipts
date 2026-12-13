@@ -1,0 +1,15 @@
+
+   • turbo 2.11.14
+   • Packages in scope: @sample/greeting, @sample/hello
+   • Running build in 2 packages
+   • Remote caching disabled
+
+@sample/greeting:build: cache hit, replaying logs 7407d1262a75124c
+@sample/greeting:build: $ tsc -p tsconfig.build.json
+@sample/hello:build: cache hit, replaying logs 6f3d87ba8a81947f
+@sample/hello:build: $ tsc -p tsconfig.build.json
+
+ Tasks:    2 successful, 2 total
+Cached:    2 cached, 2 total
+  Time:    49ms >>> FULL TURBO
+

@@ -1,0 +1,11 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\work\sample-greeting
+configfile: pyproject.toml
+testpaths: tests
+plugins: platformdirs-4.14.10
+collected 3 items
+
+tests\test_greeting.py ...                                               [100%]
+
+============================== 3 passed in 0.04s ==============================
