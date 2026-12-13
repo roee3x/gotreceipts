@@ -1,0 +1,16 @@
+# Made by the Unity Editor on every machine. Never committed.
+/Library/
+/Temp/
+/Logs/
+/obj/
+/UserSettings/
+
+# Where the gate lets Unity write the results of the tests.
+/TestResults/
+
+# Made by code editors from the project.
+*.csproj
+*.sln
+/.vs/
+/.idea/
+/.vscode/

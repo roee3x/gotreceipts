@@ -1,0 +1,9 @@
+{
+  "summary": "Unity projects, tested through the Unity command line tool",
+  "recognisedBy": ["ProjectSettings/ProjectVersion.txt"],
+  "notes": [
+    "The checks start Unity with the Unity command line tool, unity. It has to be installed, and so does the Editor version of the project.",
+    "Close the Editor before the gate runs. Unity does not open a project twice.",
+    "The result files go to TestResults/. Put that folder into .gitignore."
+  ]
+}

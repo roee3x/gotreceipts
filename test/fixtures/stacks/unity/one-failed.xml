@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="3" result="Failed(Child)" total="3" passed="2" failed="1" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.0383529">
+  <test-suite type="TestSuite" id="1000" name="Sample Greeting" fullname="Sample Greeting" runstate="Runnable" testcasecount="3" result="Failed" site="Child" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.038353" total="3" passed="2" failed="1" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <failure>
+      <message><![CDATA[One or more child tests had errors]]></message>
+    </failure>
+    <test-suite type="Assembly" id="1005" name="Sample.Greeting.EditModeTests.dll" fullname="C:/work/sample-greeting/Library/ScriptAssemblies/Sample.Greeting.EditModeTests.dll" runstate="Runnable" testcasecount="3" result="Failed" site="Child" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.030742" total="3" passed="2" failed="1" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="1000" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <failure>
+        <message><![CDATA[One or more child tests had errors]]></message>
+      </failure>
+      <test-suite type="TestSuite" id="1006" name="Sample" fullname="Sample" runstate="Runnable" testcasecount="3" result="Failed" site="Child" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.030249" total="3" passed="2" failed="1" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <failure>
+          <message><![CDATA[One or more child tests had errors]]></message>
+        </failure>
+        <test-suite type="TestSuite" id="1007" name="Tests" fullname="Sample.Tests" runstate="Runnable" testcasecount="3" result="Failed" site="Child" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.030004" total="3" passed="2" failed="1" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <failure>
+            <message><![CDATA[One or more child tests had errors]]></message>
+          </failure>
+          <test-suite type="TestFixture" id="1001" name="GreetingTests" fullname="Sample.Tests.GreetingTests" classname="Sample.Tests.GreetingTests" runstate="Runnable" testcasecount="3" result="Failed" site="Child" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.029061" total="3" passed="2" failed="1" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <failure>
+              <message><![CDATA[One or more child tests had errors]]></message>
+            </failure>
+            <test-case id="1002" name="ANameIsGreeted" fullname="Sample.Tests.GreetingTests.ANameIsGreeted" methodname="ANameIsGreeted" classname="Sample.Tests.GreetingTests" runstate="Runnable" seed="34223159" result="Failed" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.015913" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+              <failure>
+                <message><![CDATA[  Expected string length 13 but was 11. Strings differ at index 0.
+  Expected: "Goodbye, Ada."
+  But was:  "Hello, Ada."
+  -----------^
+]]></message>
+                <stack-trace><![CDATA[at Sample.Tests.GreetingTests.ANameIsGreeted () [0x00001] in C:\work\sample-greeting\Assets\Tests\EditMode\GreetingTests.cs:10
+]]></stack-trace>
+              </failure>
+            </test-case>
+            <test-case id="1004" name="NoNameGreetsEverybody" fullname="Sample.Tests.GreetingTests.NoNameGreetsEverybody" methodname="NoNameGreetsEverybody" classname="Sample.Tests.GreetingTests" runstate="Runnable" seed="105754255" result="Passed" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.001831" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+            </test-case>
+            <test-case id="1003" name="SpacesAroundANameAreLeftOut" fullname="Sample.Tests.GreetingTests.SpacesAroundANameAreLeftOut" methodname="SpacesAroundANameAreLeftOut" classname="Sample.Tests.GreetingTests" runstate="Runnable" seed="921395419" result="Passed" start-time="2026-12-13 16:17:02Z" end-time="2026-12-13 16:17:02Z" duration="0.000217" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+              <output><![CDATA[Saving results to: C:\work\sample-greeting\TestResults\results.xml
+]]></output>
+            </test-case>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

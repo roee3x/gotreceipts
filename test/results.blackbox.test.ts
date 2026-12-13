@@ -2,10 +2,11 @@
 // check of a policy, the way the gate runs it.
 
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
+import { onThePath } from './helpers/on-the-path.ts';
 import { commitFile } from './helpers/scene.ts';
 import { cliPath, lastLine, runCli, tempFolder, tempRepo, writeIn } from './helpers/temp-repo.ts';
 
@@ -128,21 +129,9 @@ test('what "results" was not told, or does not understand, is "could not run"', 
 
 // --- the command inside a check of a policy ---
 
-/**
- * A folder on the path that holds the command "gotreceipts", the way an installed tool is
- * found by a shell. A check of a policy names the tool like that, and the gate hands the
- * line to the system shell: cmd.exe on Windows, sh everywhere else.
- */
+/** The environment in which "gotreceipts" is a command, the way a check of a policy names it. */
 function toolOnThePath(t: TestContext): Record<string, string> {
-  const bin = tempFolder(t, 'bin');
-  if (process.platform === 'win32') {
-    writeIn(bin, 'gotreceipts.cmd', `@"${process.execPath}" "${cliPath}" %*\r\n`);
-  } else {
-    chmodSync(writeIn(bin, 'gotreceipts', `#!/bin/sh\nexec "${process.execPath}" "${cliPath}" "$@"\n`), 0o755);
-  }
-  // The name of the path variable is spelled differently on Windows, and there must be only one.
-  const pathName = Object.keys(process.env).find((name) => name.toLowerCase() === 'path') ?? 'PATH';
-  return { [pathName]: `${bin}${delimiter}${process.env[pathName] ?? ''}` };
+  return onThePath(t, { gotreceipts: cliPath });
 }
 
 /** A test runner that writes the result file it is told to write, and always ends with exit code 0. */

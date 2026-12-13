@@ -6,6 +6,7 @@ One small project for each stack. A stack is a ready-made policy for one kind of
 |---|---|---|
 | [`pnpm-turbo`](pnpm-turbo/README.md) | [pnpm and Turborepo](../stacks/pnpm-turbo/README.md) | A workspace of two TypeScript packages |
 | [`python`](python/README.md) | [Python](../stacks/python/README.md) | A package with one function and its tests |
+| [`unity`](unity/README.md) | [Unity](../stacks/unity/README.md) | A Unity project with tests in both of Unity's test modes |
 
 ## The rules of this folder
 
@@ -32,4 +33,4 @@ node scripts/try-examples.ts
 - `--without <name>` leaves one out, for a sample whose tools are not on the machine. The last line names every sample that was not tried.
 - The tools of a sample must be on the machine: the script installs the sample's dependencies, not the tools themselves. Each sample's own page says what it needs.
 
-CI tries every sample it has the tools for, on every push and every pull request.
+CI tries every sample it has the tools for, on every push and every pull request, on Linux and Windows. That is `pnpm-turbo` and `python`. The machines of CI have no Unity, so the `unity` sample is tried on a machine that has it, and CI tests the policy of that stack on result files that real runs of Unity wrote.
