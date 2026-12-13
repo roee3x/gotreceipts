@@ -1,0 +1,38 @@
+
+   • turbo 2.11.14
+   • Packages in scope: @sample/greeting, @sample/hello
+   • Running test in 2 packages
+   • Remote caching disabled
+
+@sample/greeting:build: cache bypass, force executing 7407d1262a75124c
+@sample/greeting:test: cache bypass, force executing 0d31be326047b24e
+@sample/greeting:build: $ tsc -p tsconfig.build.json
+@sample/greeting:test: $ node --test
+@sample/hello:test: cache bypass, force executing 984382f0a13795e7
+@sample/greeting:test: ✔ a name is greeted (0.7823ms)
+@sample/greeting:test: ✔ spaces around a name are left out (0.149ms)
+@sample/greeting:test: ✔ no name greets everybody (0.1161ms)
+@sample/greeting:test: ℹ tests 3
+@sample/greeting:test: ℹ suites 0
+@sample/greeting:test: ℹ pass 3
+@sample/greeting:test: ℹ fail 0
+@sample/greeting:test: ℹ cancelled 0
+@sample/greeting:test: ℹ skipped 0
+@sample/greeting:test: ℹ todo 0
+@sample/greeting:test: ℹ duration_ms 158.4314
+@sample/hello:test: $ node --test
+@sample/hello:test: ✔ every name gets a line (1.471ms)
+@sample/hello:test: ✔ no name gets one line for everybody (0.1954ms)
+@sample/hello:test: ℹ tests 2
+@sample/hello:test: ℹ suites 0
+@sample/hello:test: ℹ pass 2
+@sample/hello:test: ℹ fail 0
+@sample/hello:test: ℹ cancelled 0
+@sample/hello:test: ℹ skipped 0
+@sample/hello:test: ℹ todo 0
+@sample/hello:test: ℹ duration_ms 154.9845
+
+ Tasks:    3 successful, 3 total
+Cached:    0 cached, 3 total
+  Time:    1.2s 
+
