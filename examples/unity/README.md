@@ -11,6 +11,8 @@ A small Unity project for the [Unity stack](../../stacks/unity/README.md). It ha
 
 The `.meta` files and the folder `ProjectSettings/` were written by the Unity Editor, as in every Unity project. `Packages/manifest.json` asks for one package, Unity's test framework.
 
+`.gitattributes` keeps the line endings as Unity writes them, on every machine. The page of the stack says why that matters on Windows, under "Line endings".
+
 ## Try it
 
 It needs:
@@ -18,7 +20,7 @@ It needs:
 - the Unity Editor 6000.3.28f1, the version `ProjectSettings/ProjectVersion.txt` names,
 - the Unity command line tool, `unity`.
 
-Copy this folder out of the repository first, and make the copy a git repository (`git init`). Inside this repository, `init` would find the policy of GotReceipts itself.
+Copy this folder out of the repository first, and make the copy a git repository whose first branch is `main` (`git init --initial-branch=main`). Inside this repository, `init` would find the policy of GotReceipts itself.
 
 ```
 gotreceipts init

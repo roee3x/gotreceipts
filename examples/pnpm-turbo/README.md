@@ -20,7 +20,7 @@ Every package has the four tasks the stack runs:
 
 It needs Node 22.18 or newer, and pnpm.
 
-Copy this folder out of the repository first, and make the copy a git repository (`git init`). Inside this repository, `init` would find the policy of GotReceipts itself.
+Copy this folder out of the repository first, and make the copy a git repository whose first branch is `main` (`git init --initial-branch=main`). Inside this repository, `init` would find the policy of GotReceipts itself.
 
 ```
 pnpm install
