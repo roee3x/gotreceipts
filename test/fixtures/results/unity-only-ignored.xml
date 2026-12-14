@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="2" result="Skipped:Ignored" total="2" passed="0" failed="0" inconclusive="0" skipped="2" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.0201006">
+  <test-suite type="TestSuite" id="1000" name="Sample Greeting" fullname="Sample Greeting" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.020101" total="2" passed="0" failed="0" inconclusive="0" skipped="2" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <reason>
+      <message><![CDATA[One or more child tests were ignored]]></message>
+    </reason>
+    <test-suite type="Assembly" id="1020" name="Sample.Greeting.EditModeTests.dll" fullname="C:/work/sample-greeting/Library/ScriptAssemblies/Sample.Greeting.EditModeTests.dll" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.011097" total="2" passed="0" failed="0" inconclusive="0" skipped="2" asserts="0">
+      <properties>
+        <property name="_PID" value="65660" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <reason>
+        <message><![CDATA[One or more child tests were ignored]]></message>
+      </reason>
+      <test-suite type="TestSuite" id="1021" name="Sample" fullname="Sample" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.010452" total="2" passed="0" failed="0" inconclusive="0" skipped="2" asserts="0">
+        <properties />
+        <reason>
+          <message><![CDATA[One or more child tests were ignored]]></message>
+        </reason>
+        <test-suite type="TestSuite" id="1022" name="Tests" fullname="Sample.Tests" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.009959" total="2" passed="0" failed="0" inconclusive="0" skipped="2" asserts="0">
+          <properties />
+          <reason>
+            <message><![CDATA[One or more child tests were ignored]]></message>
+          </reason>
+          <test-suite type="TestFixture" id="1011" name="OnlyIgnoredTests" fullname="Sample.Tests.OnlyIgnoredTests" classname="Sample.Tests.OnlyIgnoredTests" runstate="Runnable" testcasecount="2" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.008530" total="2" passed="0" failed="0" inconclusive="0" skipped="2" asserts="0">
+            <properties />
+            <reason>
+              <message><![CDATA[One or more child tests were ignored]]></message>
+            </reason>
+            <test-case id="1012" name="First" fullname="Sample.Tests.OnlyIgnoredTests.First" methodname="First" classname="Sample.Tests.OnlyIgnoredTests" runstate="Ignored" seed="1135710839" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.000824" asserts="0">
+              <properties>
+                <property name="_SKIPREASON" value="not ready yet" />
+              </properties>
+              <reason>
+                <message><![CDATA[not ready yet]]></message>
+              </reason>
+            </test-case>
+            <test-case id="1013" name="Second" fullname="Sample.Tests.OnlyIgnoredTests.Second" methodname="Second" classname="Sample.Tests.OnlyIgnoredTests" runstate="Ignored" seed="1091239325" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:37Z" end-time="2026-12-14 16:39:37Z" duration="0.000003" asserts="0">
+              <properties>
+                <property name="_SKIPREASON" value="not ready yet" />
+              </properties>
+              <reason>
+                <message><![CDATA[not ready yet]]></message>
+              </reason>
+              <output><![CDATA[Saving results to: C:\work\sample-greeting\TestResults\only-ignored.xml
+]]></output>
+            </test-case>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

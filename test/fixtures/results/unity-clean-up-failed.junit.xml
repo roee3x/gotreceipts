@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Sample Greeting" tests="1" failures="0" errors="0" skipped="0" time="0.011">
+  <testsuite name="Sample.Tests.CleanUpTests" tests="1" failures="0" errors="0" skipped="0" time="0.011">
+    <testcase name="ThisTestPasses" classname="Sample.Tests.CleanUpTests" time="0.011">
+      <system-out>Saving results to: C:\work\temp\results.xml</system-out>
+    </testcase>
+  </testsuite>
+</testsuites>
