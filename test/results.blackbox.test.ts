@@ -2,7 +2,7 @@
 // check of a policy, the way the gate runs it.
 
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
@@ -14,6 +14,26 @@ import { cliPath, lastLine, runCli, tempFolder, tempRepo, writeIn } from './help
 function nunit(...results: string[]): string {
   const cases = results.map((result, index) => `    <test-case fullname="Sample.Tests.Test${index + 1}" result="${result}"/>`);
   return ['<?xml version="1.0" encoding="utf-8"?>', '<test-run id="2">', '  <test-suite type="TestSuite" name="Sample">', ...cases, '  </test-suite>', '</test-run>', ''].join('\n');
+}
+
+/**
+ * A result file in the NUnit format in which every test passed, and the clean-up of the group
+ * threw afterwards. It has the shape of what Unity writes for that case.
+ */
+const NUNIT_CLEAN_UP_FAILED = [
+  '<?xml version="1.0" encoding="utf-8"?>',
+  '<test-run id="2" result="Failed(Child)" total="2" passed="2" failed="0">',
+  '  <test-suite type="TestFixture" name="TidyTests" fullname="Sample.Tests.TidyTests" result="Failed" label="Error" site="TearDown">',
+  '    <test-case fullname="Sample.Tests.TidyTests.Test1" result="Passed"/>',
+  '    <test-case fullname="Sample.Tests.TidyTests.Test2" result="Passed"/>',
+  '  </test-suite>',
+  '</test-run>',
+  '',
+].join('\n');
+
+/** A result file that real Unity wrote, from test/fixtures/results. */
+function recorded(file: string): string {
+  return readFileSync(new URL(`./fixtures/results/${file}`, import.meta.url), 'utf8');
 }
 
 const JUNIT_ONE_FAILED = [
@@ -53,6 +73,38 @@ test('a file with a failed test fails, and the test is named', (t) => {
   assert.equal(junit.status, 1);
   assert.match(junit.stdout, /^results: 2 ran, 1 passed, 1 failed, 0 skipped \(JUnit, junit\.xml\)$/m);
   assert.match(junit.stdout, /^ {2}failed: tests\.test_one\.test_wrong$/m);
+});
+
+test('a file in which every test passed and the clean-up of a group failed fails, and the group is named', (t) => {
+  const folder = tempFolder(t, 'results');
+  // What Unity wrote for this case. Unity itself ended with exit code 0.
+  writeIn(folder, 'out.xml', recorded('unity-clean-up-failed.xml'));
+
+  const result = runCli(folder, ['results', 'out.xml']);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^results: 1 ran, 1 passed, 1 failed, 0 skipped \(NUnit, out\.xml\)$/m);
+  assert.match(result.stdout, /^ {2}failed: Sample\.Tests\.CleanUpTests \(the clean-up after its tests failed\)$/m);
+  assert.equal(lastLine(result.stdout), 'VERDICT: FAIL (1 group of tests failed by itself, although no test failed)');
+});
+
+test('a failed test and a failed group in one file: the verdict names both', (t) => {
+  const folder = tempFolder(t, 'results');
+  writeIn(folder, 'out.xml', recorded('unity-set-up-failed.xml'));
+
+  const result = runCli(folder, ['results', 'out.xml']);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^results: 2 ran, 0 passed, 3 failed, 0 skipped/m);
+  assert.equal(lastLine(result.stdout), 'VERDICT: FAIL (2 of 2 tests failed, and 1 group of tests failed by itself)');
+});
+
+test('a file that says the run failed, and names nothing that failed, is never a pass', (t) => {
+  const folder = tempFolder(t, 'results');
+  writeIn(folder, 'out.xml', nunit('Passed', 'Passed').replace('<test-run id="2">', '<test-run id="2" result="Failed(Child)">'));
+
+  const result = runCli(folder, ['results', 'out.xml']);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^results: 2 ran, 2 passed, 1 failed, 0 skipped/m);
+  assert.match(result.stdout, /^ {2}failed: the run as a whole \(the file says that it failed, and names nothing that failed\)$/m);
 });
 
 test('a file with no test, or only skipped ones, fails: zero tests is not a pass', (t) => {
@@ -179,6 +231,17 @@ test('a runner that ends with exit code 0 although a test failed does not pass t
   const gate = runCli(repo, ['gate'], { ...toolOnThePath(t), GOTRECEIPTS_TEST_RESULTS: nunit('Passed', 'Passed', 'Failed') });
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
   assert.match(gate.stdout, /^ {2}failed: Sample\.Tests\.Test3$/m);
+  assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
+});
+
+test('a runner that ends with exit code 0 although the clean-up after its tests failed does not pass the gate', (t) => {
+  const repo = repoWithResultsCheck(t, WRITES_RESULTS);
+
+  const gate = runCli(repo, ['gate'], { ...toolOnThePath(t), GOTRECEIPTS_TEST_RESULTS: NUNIT_CLEAN_UP_FAILED });
+  assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^results: 2 ran, 2 passed, 1 failed, 0 skipped/m);
+  assert.match(gate.stdout, /^ {2}failed: Sample\.Tests\.TidyTests \(the clean-up after its tests failed\)$/m);
+  assert.match(gate.stdout, /^\[1\/1\] tests: FAIL \(exit code 1\b/m);
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
 });
 

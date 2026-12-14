@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="3" result="Skipped:Ignored" total="3" passed="1" failed="0" inconclusive="1" skipped="1" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.0353949">
+  <test-suite type="TestSuite" id="1000" name="Sample Greeting" fullname="Sample Greeting" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.035395" total="3" passed="1" failed="0" inconclusive="1" skipped="1" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <reason>
+      <message><![CDATA[One or more child tests were ignored]]></message>
+    </reason>
+    <test-suite type="Assembly" id="1020" name="Sample.Greeting.EditModeTests.dll" fullname="C:/work/sample-greeting/Library/ScriptAssemblies/Sample.Greeting.EditModeTests.dll" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.027464" total="3" passed="1" failed="0" inconclusive="1" skipped="1" asserts="0">
+      <properties>
+        <property name="_PID" value="202556" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <reason>
+        <message><![CDATA[One or more child tests were ignored]]></message>
+      </reason>
+      <test-suite type="TestSuite" id="1021" name="Sample" fullname="Sample" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.026849" total="3" passed="1" failed="0" inconclusive="1" skipped="1" asserts="0">
+        <properties />
+        <reason>
+          <message><![CDATA[One or more child tests were ignored]]></message>
+        </reason>
+        <test-suite type="TestSuite" id="1022" name="Tests" fullname="Sample.Tests" runstate="Runnable" testcasecount="12" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.026321" total="3" passed="1" failed="0" inconclusive="1" skipped="1" asserts="0">
+          <properties />
+          <reason>
+            <message><![CDATA[One or more child tests were ignored]]></message>
+          </reason>
+          <test-suite type="TestFixture" id="1007" name="LeftOutTests" fullname="Sample.Tests.LeftOutTests" classname="Sample.Tests.LeftOutTests" runstate="Runnable" testcasecount="3" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.024921" total="3" passed="1" failed="0" inconclusive="1" skipped="1" asserts="0">
+            <properties />
+            <reason>
+              <message><![CDATA[One or more child tests were ignored]]></message>
+            </reason>
+            <test-case id="1009" name="ThisTestIsIgnored" fullname="Sample.Tests.LeftOutTests.ThisTestIsIgnored" methodname="ThisTestIsIgnored" classname="Sample.Tests.LeftOutTests" runstate="Ignored" seed="734784249" result="Skipped" label="Ignored" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.000866" asserts="0">
+              <properties>
+                <property name="_SKIPREASON" value="not ready yet" />
+              </properties>
+              <reason>
+                <message><![CDATA[not ready yet]]></message>
+              </reason>
+            </test-case>
+            <test-case id="1010" name="ThisTestIsNotDecided" fullname="Sample.Tests.LeftOutTests.ThisTestIsNotDecided" methodname="ThisTestIsNotDecided" classname="Sample.Tests.LeftOutTests" runstate="Runnable" seed="351684933" result="Inconclusive" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.005710" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+              <reason>
+                <message><![CDATA[nothing to decide on]]></message>
+              </reason>
+            </test-case>
+            <test-case id="1008" name="ThisTestPasses" fullname="Sample.Tests.LeftOutTests.ThisTestPasses" methodname="ThisTestPasses" classname="Sample.Tests.LeftOutTests" runstate="Runnable" seed="1628306954" result="Passed" start-time="2026-12-14 16:39:27Z" end-time="2026-12-14 16:39:27Z" duration="0.007385" asserts="0">
+              <properties>
+                <property name="retryIteration" value="0" />
+                <property name="repeatIteration" value="0" />
+              </properties>
+              <output><![CDATA[Saving results to: C:\work\sample-greeting\TestResults\left-out.xml
+]]></output>
+            </test-case>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

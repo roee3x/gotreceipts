@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2" time="0.055" timestamp="2026-12-14T18:38:26.801639+02:00" hostname="machine"><testcase classname="test_module_clean_up" name="test_first" time="0.000" /><testcase classname="test_module_clean_up" name="test_second" time="0.000"><error message="failed on teardown with &quot;RuntimeError: the clean-up failed&quot;">module = &lt;module 'test_module_clean_up' from 'C:\\work\\sample\\test_module_clean_up.py'&gt;
+
+    def teardown_module(module):
+&gt;       raise RuntimeError("the clean-up failed")
+E       RuntimeError: the clean-up failed
+
+test_module_clean_up.py:5: RuntimeError</error></testcase></testsuite></testsuites>
