@@ -11,6 +11,12 @@
 //   4. It commits, and runs "gotreceipts gate" on the branch "main". The gate has to pass at
 //      the last level of that policy.
 //
+// A sample can also prove a stack together with an option of "init". Its entry in
+// examples/trials.json then says three things: "stack" (the stack it proves, when the sample
+// is not named after it), "init" (the options "init" gets, such as "--docker"), and "adds"
+// (what the written policy holds beyond the policy of the stack). The Docker sample is one:
+// it needs nothing installed but Docker, because its checks run inside its image.
+//
 // The tool it uses is the packed one, installed the way a user installs it.
 //
 // Usage: node scripts/try-examples.ts [options] [<sample> ...]
@@ -76,6 +82,19 @@ interface Sample {
   readonly name: string;
   /** The command lines that install what the sample needs, run in the copy, in this order. */
   readonly prepare: readonly string[];
+  /** The stack whose policy "init" has to write for it. The sample's own name, unless its entry names another. */
+  readonly stack: string;
+  /** The options "gotreceipts init" gets for it, such as "--docker". Empty: none. */
+  readonly init: string;
+  /** What its policy holds beyond the policy of the stack: whole settings, by name. Empty: nothing. */
+  readonly adds: Readonly<Record<string, unknown>>;
+}
+
+/** The settings of one entry in trials.json. Any other is a mistake, and is named. */
+const ENTRY_SETTINGS = ['prepare', 'stack', 'init', 'adds'];
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** The folders in `folder`, by name, in the order of their names. */
@@ -89,7 +108,8 @@ function foldersIn(folder: string): string[] {
 
 /**
  * Reads examples/trials.json, and checks it against the folders: every sample has an entry,
- * every entry has its sample, and every sample is named after a stack.
+ * every entry has its sample, and every sample proves a stack that exists. That is the stack
+ * it is named after, unless its entry names another one.
  */
 function readSamples(examples: string): Sample[] {
   const folders = foldersIn(examples);
@@ -111,19 +131,48 @@ function readSamples(examples: string): Sample[] {
   if (withoutFolder.length > 0) throw new Failure(`an entry in trials.json without a sample folder: ${withoutFolder.join(', ')}`);
 
   const stacks = foldersIn(join(root, 'stacks'));
-  const withoutStack = folders.filter((name) => !stacks.includes(name));
+  const samples = folders.map((name) => readSample(name, entries[name]));
+
+  const withoutStack = samples.filter((sample) => sample.stack === sample.name && !stacks.includes(sample.stack));
   if (withoutStack.length > 0) {
-    throw new Failure(`a sample is named after the stack it proves, and there is no stack named: ${withoutStack.join(', ')}`);
+    throw new Failure(`a sample is named after the stack it proves, and there is no stack named: ${withoutStack.map((sample) => sample.name).join(', ')}`);
+  }
+  const wrongStack = samples.find((sample) => !stacks.includes(sample.stack));
+  if (wrongStack !== undefined) {
+    throw new Failure(`trials.json: "${wrongStack.name}" names the stack "${wrongStack.stack}", and there is no such stack`);
+  }
+  return samples;
+}
+
+/** One entry of trials.json, checked. */
+function readSample(name: string, entry: unknown): Sample {
+  const raw = isPlainObject(entry) ? entry : {};
+  const unknown = Object.keys(raw).filter((setting) => !ENTRY_SETTINGS.includes(setting));
+  if (unknown.length > 0) {
+    throw new Failure(`trials.json: "${name}" has a setting this script does not know: ${unknown.join(', ')}. It knows: ${ENTRY_SETTINGS.join(', ')}`);
   }
 
-  return folders.map((name) => {
-    const entry = entries[name];
-    const prepare = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? (entry as Record<string, unknown>)['prepare'] : undefined;
-    if (!Array.isArray(prepare) || prepare.some((line) => typeof line !== 'string' || line.trim() === '')) {
-      throw new Failure(`trials.json: "${name}" must have "prepare": a list of command lines. An empty list when the sample needs nothing`);
-    }
-    return { name, prepare: prepare as string[] };
-  });
+  const { prepare } = raw;
+  if (!Array.isArray(prepare) || prepare.some((line) => typeof line !== 'string' || line.trim() === '')) {
+    throw new Failure(`trials.json: "${name}" must have "prepare": a list of command lines. An empty list when the sample needs nothing`);
+  }
+
+  const stack = raw['stack'] ?? name;
+  if (typeof stack !== 'string' || stack.trim() === '') {
+    throw new Failure(`trials.json: "${name}": "stack" must be the name of a stack`);
+  }
+
+  const init = raw['init'] ?? '';
+  if (typeof init !== 'string' || ('init' in raw && init.trim() === '')) {
+    throw new Failure(`trials.json: "${name}": "init" must be the options for "gotreceipts init", such as "--docker"`);
+  }
+
+  const adds = raw['adds'] ?? {};
+  if (!isPlainObject(adds) || ('adds' in raw && Object.keys(adds).length === 0)) {
+    throw new Failure(`trials.json: "${name}": "adds" must be the settings its policy holds beyond the policy of the stack`);
+  }
+
+  return { name, prepare: prepare as string[], stack, init: init.trim(), adds };
 }
 
 /** Which of the samples are tried in this run, and which are named as not tried. */
@@ -173,11 +222,11 @@ function tryOut(sample: Sample, examples: string, work: string, env: Record<stri
   for (const line of sample.prepare) run(line, copy, env);
 
   // The tool looks at the project. No stack is named here: recognising it is part of the proof.
-  run('gotreceipts init', copy, env);
-  const { text, lastLevel } = shippedPolicy(sample.name);
-  if (readFileSync(join(copy, 'gotreceipts.json'), 'utf8') !== text) {
-    throw new Failure(`"gotreceipts init" did not write the policy of the stack ${sample.name}`);
-  }
+  const init = sample.init === '' ? 'gotreceipts init' : `gotreceipts init ${sample.init}`;
+  run(init, copy, env);
+  const { text, lastLevel } = shippedPolicy(sample.stack);
+  const wrote = wrotePolicy(readFileSync(join(copy, 'gotreceipts.json'), 'utf8'), text, sample.adds);
+  if (wrote !== undefined) throw new Failure(`"${init}" did not write the policy of the stack ${sample.stack}: ${wrote}`);
 
   run('git add --all', copy, env);
   run('git commit --quiet -m "sample: the project, with its policy"', copy, env);
@@ -188,7 +237,39 @@ function tryOut(sample: Sample, examples: string, work: string, env: Record<stri
     throw new Failure(`the gate did not pass at level ${lastLevel}:\n${gate}`);
   }
   const checks = /^\[\d+\/(\d+)\]/m.exec(gate)?.[1] ?? '?';
-  return `"init" recognised it and wrote the policy of its stack, and the gate passed at level ${lastLevel}, ${checks} checks`;
+  const added = Object.keys(sample.adds);
+  const policy = added.length === 0 ? `the policy of the stack ${sample.stack}` : `the policy of the stack ${sample.stack}, and with it: ${added.join(', ')}`;
+  return `"${init}" recognised it and wrote ${policy}. The gate passed at level ${lastLevel}, ${checks} checks`;
+}
+
+/**
+ * Says what is wrong with the policy "init" wrote, or nothing when it is right.
+ *
+ * Without additions, it has to be the policy of the stack as it ships, letter for letter.
+ * With additions, it has to hold each of them exactly as trials.json states it, and what is
+ * left without them has to be the policy of the stack: the same settings, in the same order,
+ * with the same values.
+ */
+function wrotePolicy(written: string, shipped: string, adds: Readonly<Record<string, unknown>>): string | undefined {
+  const added = Object.keys(adds);
+  if (added.length === 0) return written === shipped ? undefined : 'the file is not the policy as it ships, letter for letter';
+
+  let policy: unknown;
+  try {
+    policy = JSON.parse(written);
+  } catch {
+    return 'the file is not valid JSON';
+  }
+  if (!isPlainObject(policy)) return 'the file is not a JSON object';
+
+  for (const setting of added) {
+    if (!(setting in policy)) return `the setting "${setting}" is missing`;
+    if (JSON.stringify(policy[setting]) !== JSON.stringify(adds[setting])) {
+      return `the setting "${setting}" is ${JSON.stringify(policy[setting])}, and trials.json states ${JSON.stringify(adds[setting])}`;
+    }
+  }
+  const rest = Object.fromEntries(Object.entries(policy).filter(([setting]) => !added.includes(setting)));
+  return JSON.stringify(rest) === JSON.stringify(JSON.parse(shipped)) ? undefined : `without ${added.join(', ')}, it is not the policy as it ships`;
 }
 
 // --- the run ---
