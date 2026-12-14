@@ -64,6 +64,7 @@ A stack is a folder in [`stacks/`](stacks): a policy, the files a project is rec
 | Turborepo | The result came from its cache, or no package has the task | A forced run, `0 cached`, and at least one successful task |
 | pytest | Every test was skipped | At least one passed test |
 | Unity | The project has no test at all. Its result file even says "Passed" | `gotreceipts results` counts the tests itself: at least one ran, none failed |
+| Unity | Every test passed, and the clean-up that runs after them threw an error. The run has failed, and each test still says "Passed" | `gotreceipts results` counts a group of tests that failed by itself as a failure, and names it |
 
 **The limits, in one line each.** The page of each stack has the rest.
 
@@ -104,7 +105,7 @@ The doors stand in one clone. With records on the remote, two more places can as
 | `gotreceipts install` | Puts the hooks and the skill into this clone. `gotreceipts uninstall` takes them out again |
 | `gotreceipts doctor` | Reports what is enforced in this clone, and what is not. Changes nothing |
 | `gotreceipts policy` | Checks the policy file and shows what the gate will do |
-| `gotreceipts results` | Reads a test result file (NUnit or JUnit), counts the tests by itself, and fails when a test failed or none ran. Made for use inside a check |
+| `gotreceipts results` | Reads a test result file (NUnit or JUnit), counts the tests by itself, and fails when a test failed, when a group of tests failed by itself, or when none ran. Made for use inside a check |
 | `gotreceipts words` | Fails if a file, a file path or a commit message contains a word from your private list |
 
 Every command answers with one of three exit codes: `0` pass, `1` refused, `2` could not run. "Could not run" is never treated as a pass.

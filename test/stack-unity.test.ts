@@ -3,7 +3,8 @@
 // Unity is not on CI's machines. So the gate is tried here against a stand-in for the Unity
 // command line tool (helpers/fake-unity.ts). The stand-in writes the result files, and ends
 // with the exit codes, that were recorded from real runs of Unity 6000.3 on the sample project
-// in examples/unity. In the recorded files, the folder of the run is replaced by a made-up one.
+// in examples/unity, on Windows. In the recorded files, the folder of the run is replaced by a
+// made-up one.
 //
 // On a machine that has Unity, the sample is tried for real: node scripts/try-examples.ts unity
 
@@ -46,6 +47,23 @@ const DOES_NOT_COMPILE: Run = { exit: 6 };
 /** Not recorded, but possible: a run that ends well and writes nothing. */
 const WROTE_NOTHING: Run = { exit: 0 };
 
+/**
+ * A result file that Unity wrote in a real run of the sample project with one more test file,
+ * made for the one case. These files are kept with the tests of the reader.
+ */
+function recordedCase(name: string): string {
+  return fileURLToPath(new URL(`./fixtures/results/${name}`, import.meta.url));
+}
+
+/** Every test passed, and the clean-up that runs after the tests of a group threw: exit code 0. */
+const CLEAN_UP_FAILED: Run = { results: recordedCase('unity-clean-up-failed.xml'), exit: 0 };
+/** The set-up that runs before the tests of a group threw: exit code 8. */
+const SET_UP_FAILED: Run = { results: recordedCase('unity-set-up-failed.xml'), exit: 8 };
+/** One test passed, one is marked to be ignored, one ended without a result: exit code 8. */
+const IGNORED_AND_INCONCLUSIVE: Run = { results: recordedCase('unity-ignored-and-inconclusive.xml'), exit: 8 };
+/** Every test is marked to be ignored: exit code 0. */
+const ONLY_IGNORED: Run = { results: recordedCase('unity-only-ignored.xml'), exit: 0 };
+
 const ALL_PASSED = { EditMode: EDIT_MODE_PASSED, PlayMode: PLAY_MODE_PASSED };
 
 interface Scene {
@@ -53,6 +71,8 @@ interface Scene {
   unityDoes(modes: Record<string, Run>): void;
   /** Runs the gate at the level "main" needs, with the stand-in as "unity". */
   gate(): RunResult;
+  /** Runs "gotreceipts results" on a result file of the project, the way a user would after a failure. */
+  results(file: string): RunResult;
   /** Every call of "unity", as lists of arguments. */
   calls(): string[][];
   /** What git sees as changed or new in the project. */
@@ -85,6 +105,7 @@ function unityProject(t: TestContext): Scene {
       writeIn(notes, 'state.json', JSON.stringify({ log: logPath, modes }));
     },
     gate: () => runCli(repo, ['gate'], env),
+    results: (file) => runCli(repo, ['results', file]),
     calls: () =>
       readFileSync(logPath, 'utf8')
         .split('\n')
@@ -114,13 +135,80 @@ test('when the tests pass in both modes, the gate passes at the level of main, a
   assert.equal(project.looseFiles(), '');
 });
 
-test('a failed test fails the gate', (t) => {
+test('a failed test fails the gate at its check, by the exit code of Unity, and the result file names the test', (t) => {
   const project = unityProject(t);
   project.unityDoes({ ...ALL_PASSED, EditMode: ONE_FAILED });
 
   const gate = project.gate();
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 8, /m);
+  assert.match(gate.stdout, /^\[2\/2\] play-mode-tests: SKIPPED \(an earlier check failed\)$/m);
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
+  // Unity ended with an error, so the row of commands stopped there: Unity ran once, and the reader did not run.
+  assert.deepEqual(
+    project.calls().map((call) => call[call.indexOf('--mode') + 1]),
+    ['EditMode'],
+  );
+  assert.doesNotMatch(gate.stdout, /^results: \d+ ran/m);
+
+  // The file is still there. The page of the stack says how to see which test it was.
+  const named = project.results('TestResults/edit-mode.xml');
+  assert.equal(named.status, 1);
+  assert.match(named.stdout, /^results: 3 ran, 2 passed, 1 failed, 0 skipped/m);
+  assert.match(named.stdout, /^ {2}failed: Sample\.Tests\.GreetingTests\.ANameIsGreeted$/m);
+});
+
+test('a clean-up that threw after every test passed fails the gate, although Unity ends with exit code 0', (t) => {
+  // What Unity wrote, so that this test cannot be right for a wrong reason: no test failed.
+  const written = readFileSync(CLEAN_UP_FAILED.results ?? '', 'utf8');
+  assert.match(written, /<test-run [^>]*result="Failed\(Child\)"[^>]* passed="1" failed="0"/);
+  assert.doesNotMatch(written, /<test-case [^>]*result="Failed"/);
+
+  const project = unityProject(t);
+  project.unityDoes({ ...ALL_PASSED, EditMode: CLEAN_UP_FAILED });
+
+  const gate = project.gate();
+  assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^results: 1 ran, 1 passed, 1 failed, 0 skipped \(NUnit/m);
+  assert.match(gate.stdout, /^ {2}failed: Sample\.Tests\.CleanUpTests \(the clean-up after its tests failed\)$/m);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 1, /m);
+  assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
+});
+
+test('a set-up that threw fails the gate by the exit code of Unity, and the result file names the group', (t) => {
+  const project = unityProject(t);
+  project.unityDoes({ ...ALL_PASSED, EditMode: SET_UP_FAILED });
+
+  const gate = project.gate();
+  assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 8, /m);
+
+  const named = project.results('TestResults/edit-mode.xml');
+  assert.match(named.stdout, /^ {2}failed: Sample\.Tests\.SetUpTests \(the set-up before its tests failed\)$/m);
+});
+
+test('a test that ended without a result fails the gate, and an ignored test is counted as one that did not run', (t) => {
+  const project = unityProject(t);
+  project.unityDoes({ ...ALL_PASSED, EditMode: IGNORED_AND_INCONCLUSIVE });
+
+  const gate = project.gate();
+  assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 8, /m);
+
+  const named = project.results('TestResults/edit-mode.xml');
+  assert.match(named.stdout, /^results: 2 ran, 1 passed, 1 failed, 1 skipped/m);
+  assert.match(named.stdout, /^ {2}failed: Sample\.Tests\.LeftOutTests\.ThisTestIsNotDecided \(inconclusive\)$/m);
+});
+
+test('when every test is ignored, no test ran: the gate fails, although Unity ends with exit code 0', (t) => {
+  const project = unityProject(t);
+  project.unityDoes({ ...ALL_PASSED, EditMode: ONLY_IGNORED });
+
+  const gate = project.gate();
+  assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^results: 0 ran, 0 passed, 0 failed, 2 skipped/m);
+  assert.match(gate.stdout, /Zero tests is a failure, not a pass/);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 1, /m);
 });
 
 test('no test at all fails the gate, although Unity ends with exit code 0 and its own file says "Passed"', (t) => {
@@ -132,7 +220,9 @@ test('no test at all fails the gate, although Unity ends with exit code 0 and it
 
   const gate = project.gate();
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^results: 0 ran, 0 passed, 0 failed, 0 skipped/m);
   assert.match(gate.stdout, /Zero tests is a failure, not a pass/);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 1, /m);
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
 });
 
@@ -142,15 +232,23 @@ test('no test in the second mode fails the gate too: each mode has to show tests
 
   const gate = project.gate();
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  // The first mode passed with its own tests. It is the second check that fails, for having none.
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: PASS /m);
+  assert.match(gate.stdout, /^results: 0 ran, 0 passed, 0 failed, 0 skipped \(NUnit, TestResults\/play-mode\.xml\)$/m);
+  assert.match(gate.stdout, /Zero tests is a failure, not a pass/);
+  assert.match(gate.stdout, /^\[2\/2\] play-mode-tests: FAIL \(exit code 1, /m);
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
 });
 
-test('code that does not compile fails the gate: Unity writes no result file then', (t) => {
+test('code that does not compile fails the gate by the exit code of Unity, before any result file is read', (t) => {
   const project = unityProject(t);
   project.unityDoes({ ...ALL_PASSED, EditMode: DOES_NOT_COMPILE });
 
   const gate = project.gate();
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 6, /m);
+  assert.doesNotMatch(gate.stdout, /^results: \d+ ran/m);
+  assert.doesNotMatch(gate.stdout + gate.stderr, /there is no result file/);
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
 });
 
@@ -164,7 +262,9 @@ test('a result file left over from an earlier run is never read as the result of
 
   const gate = project.gate();
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
-  assert.match(gate.stdout + gate.stderr, /there is no result file at/);
+  assert.match(gate.stdout + gate.stderr, /forgot TestResults\/edit-mode\.xml/);
+  assert.match(gate.stdout + gate.stderr, /there is no result file at TestResults\/edit-mode\.xml/);
+  assert.match(gate.stdout, /^\[1\/2\] edit-mode-tests: FAIL \(exit code 2, /m);
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
 });
 
@@ -178,7 +278,29 @@ test('every check can be given a minimum number of tests: its count reads the li
     assert.equal(unmetExpectation(check, 'results: 12 ran, 12 passed, 0 failed, 1 skipped (NUnit, out.xml)'), undefined, check.name);
     assert.notEqual(unmetExpectation(check, 'results: 0 ran, 0 passed, 0 failed, 3 skipped (NUnit, out.xml)'), undefined, check.name);
     assert.notEqual(unmetExpectation(check, 'results: 12 ran, 11 passed, 1 failed, 0 skipped (NUnit, out.xml)'), undefined, check.name);
+    // Every test passed and a group of tests failed by itself: "failed" is not 0, so this is no pass.
+    assert.notEqual(unmetExpectation(check, 'results: 12 ran, 12 passed, 1 failed, 0 skipped (NUnit, out.xml)'), undefined, check.name);
   }
+});
+
+test('what "init" prints before the first run names everything the checks need on the machine', () => {
+  const notes = shipped(NAME).stack.notes.join('\n');
+
+  // The checks call two commands by name: Unity's tool, and this tool.
+  assert.match(notes, /the Unity command line tool, unity/);
+  assert.match(notes, /npm install -g gotreceipts/);
+  assert.match(notes, /Close the Editor/);
+  assert.match(notes, /TestResults\/\. Put that folder into \.gitignore/);
+  assert.match(notes, /"\* text=auto eol=lf" into a \.gitattributes file/);
+  // And what the count does not judge.
+  assert.match(notes, /ignored does not run, and is not judged/);
+});
+
+test('the sample project keeps the line endings Unity writes, as the page of the stack asks', () => {
+  // Without this line, git for Windows checks the files out with CRLF, Unity writes one of them
+  // again with LF, and the gate fails on a file that changed during the run. Seen on real Unity.
+  const attributes = readFileSync(new URL('../examples/unity/.gitattributes', import.meta.url), 'utf8');
+  assert.match(attributes, /^\* text=auto eol=lf$/m);
 });
 
 test('the records travel: CI has no Unity, so it has to be able to ask for the record of the machine that has', () => {

@@ -13,7 +13,7 @@ A small package for the [Python stack](../../stacks/python/README.md): one funct
 
 It needs Python 3.11 or newer.
 
-Copy this folder out of the repository first, and make the copy a git repository (`git init`). Inside this repository, `init` would find the policy of GotReceipts itself.
+Copy this folder out of the repository first, and make the copy a git repository whose first branch is `main` (`git init --initial-branch=main`). Inside this repository, `init` would find the policy of GotReceipts itself.
 
 Make a virtual environment and switch it on, then:
 

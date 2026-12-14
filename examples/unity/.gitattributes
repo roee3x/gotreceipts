@@ -1,0 +1,4 @@
+# Unity writes its files with LF line endings. With this line git keeps them that way on every
+# machine. Without it, git for Windows checks text files out with CRLF, the first run of Unity
+# writes a settings file again with LF, and the gate fails on a file that changed during the run.
+* text=auto eol=lf
