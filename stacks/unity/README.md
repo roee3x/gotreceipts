@@ -12,6 +12,7 @@ gotreceipts init
 
 | Level | Check | What it runs |
 |---|---|---|
+| G0 | `project-sound` | Unity's own look at the files of the project. It starts no Editor |
 | G0 | `edit-mode-tests` | The tests that need no running game |
 | G1 | `play-mode-tests` | The tests that run inside the running game |
 
@@ -19,7 +20,9 @@ gotreceipts init
 - Records travel: a push sends the record of the commit to the remote. Why is below.
 - No signer is listed, so nothing asks for a signature yet.
 
-Each check is three commands in a row. For the edit mode tests:
+The first check is one command. It has its own part below: "The first check".
+
+Each of the two test checks is three commands in a row. For the edit mode tests:
 
 ```
 gotreceipts results --forget TestResults/edit-mode.xml
@@ -29,9 +32,64 @@ gotreceipts results TestResults/edit-mode.xml
 
 In the policy they are one line, joined with `&&`: the next command runs only when the one before it ended well. `&&` means the same in the shell of Windows and in the shells of Linux and macOS.
 
+## The first check: are the files of the project sound
+
+```
+unity projects verify . --strict --format human
+```
+
+Unity's command line tool reads the files of the project, and looks for the faults that break a Unity project although no line of code is wrong. It starts no Editor. On the sample project it takes about a second. That is why it runs first: a project with such a fault fails at once, and not after the minutes Unity needs to open it.
+
+What it says, in real runs on the sample project. For every row but the first, one fault was made by hand:
+
+| The fault | What Unity's tool calls it | Its exit code |
+|---|---|---|
+| None | `Verification passed. No issues found (files scanned: 43)` | 0 |
+| A script without its `.meta` file | `META_MISSING` | 6 |
+| A `.meta` file whose file is gone | `META_ORPHAN` | 6 |
+| Two files with one id (`guid`) | `GUID_DUPLICATE` | 6 |
+| The markers of an unfinished merge (`<<<<<<<`) in a `.meta` file, in a settings file, or in `Packages/manifest.json` | `CONFLICT_MARKERS` | 6 |
+| `Packages/manifest.json` is not valid JSON | `MANIFEST_INVALID` | 6 |
+
+For each fault it names the file, says what goes wrong, and says what to do. In the gate:
+
+```
+[1/3] project-sound: unity projects verify . --strict --format human
+error  META_MISSING  Assets/Greeting/Greeter.cs
+  This asset has no .meta file next to it, so Unity assigns a new guid and every existing reference to it breaks.
+  → Commit the .meta file next to the asset, or open the project in the Editor to regenerate it and commit the result.
+Verification failed. Errors: 1, warnings: 0 (files scanned: 42)
+[1/3] project-sound: FAIL (exit code 6, 0.6 s)
+[2/3] edit-mode-tests: SKIPPED (an earlier check failed)
+[3/3] play-mode-tests: SKIPPED (an earlier check failed)
+```
+
+**Why a `.meta` file matters.** Unity keeps a `.meta` file next to every file and folder in `Assets/`. It holds the id by which scenes, prefabs and other files point at that file. A file that is committed without it gets a new id on the next machine that opens the project, and what pointed at it there points at nothing. This is the commit that is made when a file is written from outside the Editor, and committed before Unity has seen it.
+
+**An open Editor is not in its way.** The command was tried with the project open in an Editor, and passed. The two test checks are different: they need the Editor closed. See "The Editor has to be closed" below.
+
+**Exit code `0` is not taken as the answer here either.** Two things the tool does, both seen in real runs:
+
+- When its output does not go to a terminal, it prints a table. For a project with no fault, that table is one line of column names, and no line says that a file was read. `--format human` makes it print the sentence of the first row above.
+- Without `--strict`, a warning leaves the exit code at `0`, and the last line is `Verification passed with warnings`. Seen with its option `--expect-editor`, when the project names another Editor version than the expected one.
+
+So the check asks for the sentence, and for the number in it:
+
+```json
+"expect": { "count": { "pattern": "Verification passed\\. No issues found \\(files scanned: (\\d+)\\)", "atLeast": 1 } }
+```
+
+Nothing was found, not even a warning, and at least one file was read. A run that read no file was not seen. The number is asked for so that such a run could not pass.
+
+**What it does not look at.** Also from real runs:
+
+- It does not read the code. The markers of an unfinished merge in a script passed this check. Code that does not compile fails the next one, where `unity test` ends with exit code 6.
+- It does not ask whether the Editor of the project is installed. A project whose `ProjectSettings/ProjectVersion.txt` names an Editor that the machine does not have passed this check.
+- In a folder that is no Unity project, it ends with exit code 11 and the words `Not a Unity project`. A project in a subfolder needs its path here too: see "A Unity project in a subfolder".
+
 ## What each check proves, beyond "exit code 0"
 
-What `unity test` does, in real runs on the sample project of this stack. For some rows, one test file was added to the sample to make the case:
+This part is about the two test checks. What `unity test` does, in real runs on the sample project of this stack. For some rows, one test file was added to the sample to make the case:
 
 | Case | Its exit code | The result file |
 |---|---|---|
@@ -94,7 +152,7 @@ Two ways out:
 
 ## The Editor has to be closed, and what that costs
 
-`unity test` starts an Editor of its own, without a window. Unity does not open one project twice. So while the project is open in your Editor, the check fails after a few seconds with exit code 6, and Unity's message says that the project `is already open in a running Editor`.
+`unity test` starts an Editor of its own, without a window. Unity does not open one project twice. So while the project is open in your Editor, a test check fails after a few seconds with exit code 6, and Unity's message says that the project `is already open in a running Editor`.
 
 With this policy every branch needs G0. So every push needs a gate run, and every gate run needs the Editor closed. For someone who has the Editor open all day, that is the real price of this stack as it is. Two ways to live with it:
 
@@ -132,12 +190,13 @@ A work branch is then pushed without a test run, and the tests run when the work
 gotreceipts init --stack unity
 ```
 
-Then put the folder into three places of the policy. For a project in `game/`:
+Then put the folder into four places of the policy. For a project in `game/`:
 
 | Place | As written | For a project in `game/` |
 |---|---|---|
-| The project Unity opens, once in each check | `unity test .` | `unity test game` |
-| The result file, three times in each check | `TestResults/edit-mode.xml` | `game/TestResults/edit-mode.xml` |
+| The project Unity reads, once in the first check | `unity projects verify .` | `unity projects verify game` |
+| The project Unity opens, once in each test check | `unity test .` | `unity test game` |
+| The result file, three times in each test check | `TestResults/edit-mode.xml` | `game/TestResults/edit-mode.xml` |
 | The protected files | `ProjectSettings/ProjectVersion.txt` | `game/ProjectSettings/ProjectVersion.txt`, and the two files of `Packages/` in the same way |
 
 `game/TestResults/` has to be ignored by git, as `TestResults/` is in a project at the top. Tried with the sample project in a subfolder: the gate passed at G1, and left no changed file.
@@ -172,7 +231,7 @@ The price: adding a package needs a signature, once a signer is listed.
 - `TestResults/` in the `.gitignore` of the project. The gate fails when a run leaves a changed file behind, and a result file that git sees is one.
 - The Editor closed while the gate runs. See "The Editor has to be closed" above.
 - On Windows: line endings that stay as Unity wrote them. See "Line endings" below.
-- Time. On a new clone Unity first builds its `Library/` folder, and for a real project that takes long. Each check may run for 30 minutes: change `timeoutMinutes` if yours needs more.
+- Time. On a new clone Unity first builds its `Library/` folder, and for a real project that takes long. Each test check may run for 30 minutes: change `timeoutMinutes` if yours needs more. The first check may run for 5.
 - Tried with Unity 6000.3 and version 1.3 of the command line tool, on Windows. Not tried on macOS or Linux.
 
 ## Line endings, on Windows
@@ -207,7 +266,7 @@ The gate names them, and the next run does not start: `there are uncommitted cha
 
 ## What it does not do
 
-- It does not build the game. It runs the tests.
+- It does not build the game. It reads the files of the project, and runs the tests.
 - It does not install Unity, and does not activate a licence.
 - It does not protect the tests, or the files that say which code is test code (`.asmdef`). Deleting a test, or marking it `[Ignore]`, is a change like any other. The count is what notices it.
 - It does not turn the lock on. For that, a key has to be listed in the policy: see "The lock" in the README of GotReceipts.
