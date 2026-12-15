@@ -146,7 +146,11 @@ function policyLines(inspection: Inspection): string[] {
 function approvalLines(inspection: Inspection): string[] {
   const { signers, approvalBranches } = inspection;
   if (signers.length === 0) {
-    return ['NOT LOCKED: the policy lists no signer', 'a change to a protected file, the policy file included, needs nobody\'s signature'];
+    return [
+      'NOT LOCKED: the policy lists no signer',
+      'a change to a protected file, the policy file included, needs nobody\'s signature',
+      'to list one: gotreceipts signer <name>',
+    ];
   }
   const count = signers.length === 1 ? '1 signer' : `${signers.length} signers`;
   const everyCommit = approvalBranches.length === 0 ? '' : `, and so does every commit into ${approvalBranches.join(', ')}`;
