@@ -33,6 +33,7 @@ gotreceipts gate
 - The gate runs on a commit, so everything is committed first.
 - On `main` the gate runs three checks: Unity's own look at the project files, and then the tests of both modes. The last line is `VERDICT: PASS`.
 - The first run takes a minute or two longer: Unity builds its `Library/` folder for the new copy.
+- The gate cannot run in a folder that is open in a Unity Editor. To look at the sample in the Editor and run the gate too, give the gate a second folder: the page of the stack says how, under "While the Editor is open".
 
 CI has no Unity, so this sample is not tried there. On a machine that has it:
 
