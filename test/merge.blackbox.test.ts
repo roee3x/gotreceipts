@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { startChecksAgain } from '../src/approval/github-checks.ts';
 import {
   addRemote,
   cliPath,
@@ -817,6 +818,42 @@ test('"--wait" takes a number of minutes, and belongs to "--pr": anything else i
   const withoutNumber = runCli(s.repo, ['approve', '--for', 'main', '--key', owner.file, '--wait', '5'], s.env, 'approve\n');
   assert.equal(withoutNumber.status, 2, withoutNumber.stdout + withoutNumber.stderr);
   assert.match(withoutNumber.stderr, /CANNOT RUN: --wait belongs to --pr: it is about the runs of the checks of a pull request on GitHub/);
+});
+
+test('Ctrl+C is caught before the waiting is announced, and no longer once the waiting is over', async (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'in_progress', '')];
+  });
+
+  // This part of the tool is asked in the test's own process, so that the moment of each line
+  // can be looked at: who catches Ctrl+C at the time the line is said. For that, this process
+  // talks to the stand-in for "gh" too, for as long as the call lasts.
+  const caughtBefore = process.listenerCount('SIGINT');
+  const said: { line: string; caught: number }[] = [];
+  const kept = Object.fromEntries(Object.keys(s.env).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, s.env);
+  try {
+    await startChecksAgain({
+      root: s.repo,
+      commit: s.head,
+      waitMinutes: 0.01,
+      say: (line) => said.push({ line, caught: process.listenerCount('SIGINT') }),
+    });
+  } finally {
+    for (const [name, value] of Object.entries(kept)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+
+  // The line tells the person that Ctrl+C stops the waiting. At that moment it has to be true:
+  // a Ctrl+C that came between the line and the catching would end the command on the spot.
+  const announced = said.find((each) => each.line.includes('Waiting for it to end'));
+  assert.ok(announced !== undefined, said.map((each) => each.line).join('\n'));
+  assert.equal(announced.caught, caughtBefore + 1, 'the waiting was announced before Ctrl+C was caught');
+  assert.equal(process.listenerCount('SIGINT'), caughtBefore);
 });
 
 test(
