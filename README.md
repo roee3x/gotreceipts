@@ -73,7 +73,7 @@ A stack is a folder in [`stacks/`](stacks): a policy, the files a project is rec
 - `unity` needs a machine that has Unity, and a machine of GitHub has none. So its records travel, and CI asks for the record instead of running the tests again.
 - `generic` checks nothing until its slots are filled.
 
-**Each stack ran before it was shipped.** [`examples/`](examples) holds one small project for each. A script copies it out of this repository, lets `init` write its policy, and runs the gate on it. CI does that for pnpm and Python on Linux and Windows, on every push. The Unity sample is tried on a machine that has Unity, and CI tests its policy on result files that real runs of Unity wrote.
+**Each stack ran before it was shipped.** [`examples/`](examples) holds one small project for each. A script copies it out of this repository, lets `init` write its policy, and runs the gate on it. CI does that for pnpm and Python on Linux and Windows, on every push. The Unity sample is tried on a machine that has Unity, and CI tests its policy on result files that real runs of Unity wrote. One more sample, `python-docker`, runs the Python checks inside a Docker image, and CI tries it on Linux.
 
 ## The three doors
 
@@ -227,6 +227,7 @@ The policy lists the files that make up the gate.
 
 - A folder covers everything in it.
 - The policy file itself is always protected, listed or not.
+- When the checks run in a Docker image, the `Dockerfile` and its ignore files are always protected too. See [The checks in a Docker image](#the-checks-in-a-docker-image).
 - A commit that would change a protected file on its target branch needs a signed approval, on every branch that has a level.
 
 ```
@@ -377,6 +378,69 @@ One file, `gotreceipts.json`, at the top of the repository. It says which checks
 - A check can say what its output must show: a line that must appear, and a count that must reach a minimum. Exit code `0` alone is not trusted.
 - A setting the tool does not know is an error. It is never skipped in silence.
 - `protected`, `approval` and `travel` can be left out. Without a signer, nothing asks for a signature. The policy is still read from the target branch.
+- One more section, `docker`, makes the checks run inside the Docker image of the project. See [The checks in a Docker image](#the-checks-in-a-docker-image).
+
+## The checks in a Docker image
+
+A check is a command, and without anything else the gate runs it on the machine as the machine is. A machine holds things the commit does not say: a package that was installed by hand, the build output of yesterday. A project that has a `Dockerfile` can close that gap. One section in the policy says that its checks run inside its Docker image:
+
+```json
+"docker": { "file": "Dockerfile" }
+```
+
+`gotreceipts init --docker` writes the policy of the stack with this section in it. The stack says which checks run. The section says where.
+
+**What the gate then does, on every run:**
+
+| # | The gate | Why |
+|---|---|---|
+| 1 | Builds the image from the files of the commit under test, and from nothing else. Git makes an archive of the commit, and the gate hands it to `docker build` itself | The folder can hold what the commit does not. And a build whose exit code goes through a pipe can fail and still look like a success |
+| 2 | Names the image after the commit, and writes the commit id into it as a label | An image can always be asked which commit it is |
+| 3 | Runs every check in a new container of that image, which is removed when the check ends | No check sees what another one left behind |
+| 4 | Asks Docker, before every check, which commit the image carries. Another commit, or no image: the check fails | Tests that pass in an image that is older than the code prove nothing |
+| 5 | Writes into the record which image the checks ran in | The receipt says what was tested, and where |
+| 6 | Removes the image when the run is over | Docker keeps the layers, so the next build takes seconds |
+
+```
+$ gotreceipts gate
+...
+[image] docker build, from the files of commit 89a75f3 and nothing else (Dockerfile)
+[image] PASS (built, 5.3 s)
+Image: sha256:cc227dc0… (it carries commit 89a75f3)
+
+[1/3] lint (in the image): python -m ruff check .
+[1/3] lint: PASS (exit code 0, 1.5 s)
+...
+VERDICT: PASS (level G1, commit 89a75f3)
+```
+
+**Three rules that come with it:**
+
+- **A check stays a check.** Do not make a check a `RUN` step of the Dockerfile, least of all one that asks the internet for known security problems. Docker runs a step once and then keeps its result. A check of the policy runs every time.
+- **The Dockerfile is a protected file**, listed or not, like the policy file. So are `.dockerignore` and `<Dockerfile>.dockerignore`. They decide what the checks run in.
+- **A check can stay on the machine.** `"where": "machine"` on a check runs it the old way, for a check that cannot run in a container.
+
+```json
+{ "name": "open-the-app", "run": "npm run check:desktop", "where": "machine" }
+```
+
+**What to know before the first run:**
+
+- A tool that a check starts has to be in the image. The machine's own tools are not used.
+- The working folder of a check is the one the Dockerfile sets (`WORKDIR`), and the files of the project are where the Dockerfile copies them.
+- The command line of a check is read by the shell inside the container (`sh -c`), on Windows too. No shell of the machine reads it first.
+- Docker has to be running. `gotreceipts doctor` says whether it answers. When it does not, the gate cannot run: that is exit code `2`, never a pass.
+- The build has its own time limit, 30 minutes unless the policy says otherwise: `"docker": { "file": "Dockerfile", "buildTimeoutMinutes": 10 }`. At the limit the build is stopped, and the gate fails.
+- The whole commit is handed to Docker. Docker reads no `.dockerignore` for an archive, so the image gets every file of the commit that the Dockerfile copies.
+
+**The limits.**
+
+- Tried with Docker Desktop on Windows (Linux containers) and with Docker on Linux. Not tried on macOS, and not with other container tools.
+- GitHub's Windows machines cannot run Linux containers. A project whose checks run in a Linux image is gated on Linux in CI.
+- The image is built from the commit, and the base image is whatever the Dockerfile names. Name an exact version there. A base image that moves is outside what the gate can see.
+- A check in a container cannot leave a file in the folder. A check that writes a result file for a later check has to write and read it in one command, or run on the machine.
+
+[`examples/python-docker`](examples/python-docker/README.md) is a small project that runs this way. CI tries it on Linux on every push.
 
 ## What the gate will not accept
 
