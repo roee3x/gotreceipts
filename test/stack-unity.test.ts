@@ -4,7 +4,8 @@
 // command line tool (helpers/fake-unity.ts). The stand-in writes the result files, prints the
 // answers, and ends with the exit codes, that were recorded from real runs of Unity 6000.3 and
 // of version 1.3 of its command line tool on the sample project in examples/unity, on Windows.
-// In the recorded result files, the folder of the run is replaced by a made-up one.
+// In the recorded result files, the folder of the run is replaced by a made-up one. So are the
+// folder and the process number in the recorded message about an open Editor.
 //
 // On a machine that has Unity, the sample is tried for real: node scripts/try-examples.ts unity
 
@@ -77,6 +78,9 @@ const SOUND: Verify = { says: recordedFile('verify-sound.txt'), exit: 0 };
 /** The sample project with the .meta file of one script deleted: exit code 6. */
 const META_MISSING: Verify = { says: recordedFile('verify-meta-missing.txt'), exit: 6 };
 
+/** What "unity test" said about the sample project while an Editor had it open. It ended with exit code 6. */
+const EDITOR_OPEN_SAYS = recordedFile('test-editor-open.txt');
+
 interface Scene {
   /** Says what Unity does from now on: for each test mode, and for the look at the project files. */
   unityDoes(modes: Record<string, Run>, verify?: Verify): void;
@@ -89,6 +93,19 @@ interface Scene {
   /** The test mode of each "unity test" call, in order. */
   testModes(): (string | undefined)[];
   /** What git sees as changed or new in the project. */
+  looseFiles(): string;
+  /** From now on an Editor has the project open in this folder: it keeps its lock file there while it runs. */
+  editorIsOpen(): void;
+  /** Asks, in this folder, whether the commit may enter "main". It runs nothing. */
+  verify(): RunResult;
+  /** A second working folder of the same repository, as the page of the stack makes it: on no branch, at the same commit. */
+  secondFolder(): SecondFolder;
+}
+
+interface SecondFolder {
+  /** Runs the gate there, for "main", with the stand-in as "unity". */
+  gate(): RunResult;
+  /** What git sees as changed or new there. */
   looseFiles(): string;
 }
 
@@ -120,7 +137,7 @@ function unityProject(t: TestContext): Scene {
       .map((line) => JSON.parse(line) as string[]);
   return {
     unityDoes: (modes, verify = SOUND) => {
-      writeIn(notes, 'state.json', JSON.stringify({ log: logPath, modes, verify }));
+      writeIn(notes, 'state.json', JSON.stringify({ log: logPath, modes, verify, editorOpenSays: EDITOR_OPEN_SAYS }));
     },
     gate: () => runCli(repo, ['gate'], env),
     results: (file) => runCli(repo, ['results', file]),
@@ -130,6 +147,21 @@ function unityProject(t: TestContext): Scene {
         .filter((call) => call[0] === 'test')
         .map((call) => call[call.indexOf('--mode') + 1]),
     looseFiles: () => gitIn(repo, 'status', '--porcelain').stdout.trim(),
+    editorIsOpen: () => {
+      // The sample project ignores Temp/, as every Unity project does, so this is no changed file.
+      writeIn(repo, 'Temp/UnityLockfile', '');
+    },
+    verify: () => runCli(repo, ['verify', '--for', 'main']),
+    secondFolder: () => {
+      const second = `${repo}-gate`;
+      t.after(() => gitIn(repo, 'worktree', 'remove', '--force', second));
+      const added = gitIn(repo, 'worktree', 'add', '--quiet', '--detach', second);
+      assert.equal(added.status, 0, added.stderr);
+      return {
+        gate: () => runCli(second, ['gate', '--for', 'main'], env),
+        looseFiles: () => gitIn(second, 'status', '--porcelain').stdout.trim(),
+      };
+    },
   };
 }
 
@@ -339,6 +371,66 @@ test('a result file left over from an earlier run is never read as the result of
   assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
 });
 
+// --- while the Editor is open ---
+
+test('while an Editor has the project open, the test checks fail in that folder, and Unity says why', (t) => {
+  const project = unityProject(t);
+  project.unityDoes(ALL_PASSED);
+  project.editorIsOpen();
+
+  const gate = project.gate();
+  assert.equal(gate.status, 1, gate.stdout + gate.stderr);
+  // The look at the project files starts no Editor, so an open one is not in its way.
+  assert.match(gate.stdout, /^\[1\/3\] project-sound: PASS /m);
+  assert.match(gate.stdout + gate.stderr, /is already open in a running Editor/);
+  assert.match(gate.stdout, /^\[2\/3\] edit-mode-tests: FAIL \(exit code 6, /m);
+  assert.match(gate.stdout, /^\[3\/3\] play-mode-tests: SKIPPED \(an earlier check failed\)$/m);
+  assert.match(lastLine(gate.stdout), /^VERDICT: FAIL/);
+  assert.doesNotMatch(gate.stdout, /^results: \d+ ran/m);
+});
+
+test('with the Editor open, the gate passes in a second folder of the repository, and the first folder finds the record', (t) => {
+  const project = unityProject(t);
+  project.unityDoes(ALL_PASSED);
+  project.editorIsOpen();
+
+  // Nothing lets the commit into "main" yet.
+  const before = project.verify();
+  assert.equal(before.status, 1, before.stdout + before.stderr);
+  assert.match(before.stdout, /there is no record for this commit/);
+
+  // The way of the page: a second folder that holds exactly the commit, and the gate in it.
+  const second = project.secondFolder();
+  const gate = second.gate();
+  assert.equal(gate.status, 0, gate.stdout + gate.stderr);
+  assert.deepEqual(project.testModes(), ['EditMode', 'PlayMode']);
+  assert.match(lastLine(gate.stdout), /^VERDICT: PASS \(level G1, /);
+  assert.equal(second.looseFiles(), '');
+
+  // The record is kept in the repository, and not in a folder. So the folder of the Editor finds it.
+  const after = project.verify();
+  assert.equal(after.status, 0, after.stdout + after.stderr);
+  assert.match(lastLine(after.stdout), /^VERDICT: PASS/);
+  assert.equal(project.looseFiles(), '');
+});
+
+test('a run that fails in the folder of the Editor counts against the commit, also after a pass in the second folder', (t) => {
+  const project = unityProject(t);
+  project.unityDoes(ALL_PASSED);
+  project.editorIsOpen();
+  assert.equal(project.secondFolder().gate().status, 0, 'the gate passes in the second folder');
+  assert.equal(project.verify().status, 0, 'and the commit may enter');
+
+  // The same commit, gated again in the folder the Editor has open.
+  assert.equal(project.gate().status, 1);
+
+  // The newest run of the commit at that level is the one that counts, and it failed.
+  const verify = project.verify();
+  assert.equal(verify.status, 1, verify.stdout + verify.stderr);
+  assert.match(verify.stdout, /G1 record, failed .*: the check "edit-mode-tests" failed: exit code 6$/m);
+  assert.match(verify.stdout, /^VERDICT: REFUSED/m);
+});
+
 // --- what the policy says ---
 
 test('every check that runs tests can be given a minimum number of tests: its count reads the line of "results"', () => {
@@ -361,7 +453,12 @@ test('what "init" prints before the first run names everything the checks need o
   // The checks call two commands by name: Unity's tool, and this tool.
   assert.match(notes, /the Unity command line tool, unity/);
   assert.match(notes, /npm install -g gotreceipts/);
-  assert.match(notes, /Close the Editor/);
+  // The Editor does not have to be closed: the notes give the two steps of the second folder.
+  assert.doesNotMatch(notes, /Close the Editor/);
+  assert.match(notes, /cannot run in a folder that is open in the Editor/);
+  assert.match(notes, /git worktree add --detach /);
+  assert.match(notes, /git checkout --detach <branch>/);
+  assert.match(notes, /gotreceipts gate --for <branch>/);
   assert.match(notes, /TestResults\/\. Put that folder into \.gitignore/);
   assert.match(notes, /"\* text=auto eol=lf" into a \.gitattributes file/);
   // And what the count does not judge.
@@ -373,6 +470,14 @@ test('the sample project keeps the line endings Unity writes, as the page of the
   // again with LF, and the gate fails on a file that changed during the run. Seen on real Unity.
   const attributes = readFileSync(new URL('../examples/unity/.gitattributes', import.meta.url), 'utf8');
   assert.match(attributes, /^\* text=auto eol=lf$/m);
+});
+
+test('the sample project holds the settings file an Editor writes when it first opens a project', () => {
+  // Without it, opening the sample in an Editor leaves a new file behind, and the gate does not
+  // run in that folder: "there are uncommitted changes". Seen on real Unity.
+  const settings = readFileSync(new URL('../examples/unity/ProjectSettings/PackageManagerSettings.asset', import.meta.url), 'utf8');
+  assert.match(settings, /PackageManagerProjectSettings/);
+  assert.doesNotMatch(settings, /\r/);
 });
 
 test('the records travel: CI has no Unity, so it has to be able to ask for the record of the machine that has', () => {

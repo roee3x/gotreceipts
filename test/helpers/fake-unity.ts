@@ -7,10 +7,15 @@
 // The tests hand it cases that were recorded from real runs of Unity's tool on the sample
 // project in examples/unity.
 //
+// An Editor that has a project open keeps the file Temp/UnityLockfile in its folder while it
+// runs. The stand-in takes that file as the open Editor: "unity test" then refuses with the
+// message and the exit code of the real tool, as it does for a project that is open. The look
+// at the project files needs no Editor, and answers as always.
+//
 // The file it reads is named by the environment variable FAKE_UNITY_STATE.
 
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 interface Run {
   /** The file whose content becomes the result file. Left out: Unity writes no result file. */
@@ -33,7 +38,12 @@ interface State {
   modes: Record<string, Run>;
   /** What the look at the project files says. */
   verify?: Verify;
+  /** The file that holds what "unity test" says about a project that is open in an Editor. */
+  editorOpenSays?: string;
 }
+
+/** The exit code of "unity test" for a project that is open in an Editor. */
+const EDITOR_OPEN_EXIT = 6;
 
 const state = JSON.parse(readFileSync(process.env['FAKE_UNITY_STATE'] ?? '', 'utf8')) as State;
 const args = process.argv.slice(2);
@@ -62,6 +72,13 @@ if (args[0] === 'projects' && args[1] === 'verify') {
 if (args[0] !== 'test') {
   console.error(`fake unity: only "unity test" and "unity projects verify" are played here, not "unity ${args.join(' ')}"`);
   process.exit(70);
+}
+
+// The project is the first thing after "test": a folder, "." in the policy of the stack.
+const project = args[1] ?? '.';
+if (existsSync(join(project, 'Temp', 'UnityLockfile'))) {
+  if (state.editorOpenSays !== undefined) process.stderr.write(readFileSync(state.editorOpenSays, 'utf8'));
+  process.exit(EDITOR_OPEN_EXIT);
 }
 
 const mode = valueAfter('--mode') ?? '';

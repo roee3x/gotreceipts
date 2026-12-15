@@ -4,7 +4,9 @@
   "notes": [
     "The checks start Unity with the Unity command line tool, unity. It comes from Unity, and has to be installed, and so does the Editor version of the project. The page above says how.",
     "The checks call gotreceipts by its name. Install it as a command of its own: npm install -g gotreceipts",
-    "Close the Editor before the gate runs. Unity does not open a project twice. The page above says what that costs, and two ways to live with it.",
+    "The test checks cannot run in a folder that is open in the Editor: Unity does not open a project twice. The Editor can stay open when the gate has a second folder of the repository.",
+    "Make that folder once: git worktree add --detach ../my-game-gate",
+    "Then, in that folder, for each commit that needs a record: git checkout --detach <branch>, and after it: gotreceipts gate --for <branch>. The page above says what that costs.",
     "The result files go to TestResults/. Put that folder into .gitignore.",
     "On Windows, put the line \"* text=auto eol=lf\" into a .gitattributes file. Without it, the first run in a fresh clone can fail on a settings file that Unity writes again. The page above says why.",
     "A test that is marked to be ignored does not run, and is not judged. The count is of the tests that ran."

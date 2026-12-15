@@ -66,7 +66,9 @@ Verification failed. Errors: 1, warnings: 0 (files scanned: 42)
 
 **Why a `.meta` file matters.** Unity keeps a `.meta` file next to every file and folder in `Assets/`. It holds the id by which scenes, prefabs and other files point at that file. A file that is committed without it gets a new id on the next machine that opens the project, and what pointed at it there points at nothing. This is the commit that is made when a file is written from outside the Editor, and committed before Unity has seen it.
 
-**An open Editor is not in its way.** The command was tried with the project open in an Editor, and passed. The two test checks are different: they need the Editor closed. See "The Editor has to be closed" below.
+Tried without this check, on the same commit: both test checks passed. Unity had made a new `.meta` file during the run, with a new id, and the gate failed only after the tests, by its rule that a run leaves no changed file. With this check the commit fails before any test runs, and the answer names the fault.
+
+**An open Editor is not in its way.** The command was tried with the project open in an Editor, and passed. The two test checks are different: they cannot run in a folder that is open in an Editor. See "While the Editor is open" below.
 
 **Exit code `0` is not taken as the answer here either.** Two things the tool does, both seen in real runs:
 
@@ -150,26 +152,47 @@ Two ways out:
 "tiers": [{ "branch": "*", "level": "G0" }]
 ```
 
-## The Editor has to be closed, and what that costs
+## While the Editor is open
 
-`unity test` starts an Editor of its own, without a window. Unity does not open one project twice. So while the project is open in your Editor, a test check fails after a few seconds with exit code 6, and Unity's message says that the project `is already open in a running Editor`.
+`unity test` starts an Editor of its own, without a window. Unity does not open one project twice. So in a folder that is open in your Editor, a test check fails after a few seconds, and Unity says why:
 
-With this policy every branch needs G0. So every push needs a gate run, and every gate run needs the Editor closed. For someone who has the Editor open all day, that is the real price of this stack as it is. Two ways to live with it:
+```
+[1/3] project-sound: PASS (exit code 0, 0.6 s)
 
-**1. A second folder for the gate.** git can give one repository a second working folder. The Editor keeps the first folder open, and the gate runs in the second:
+[2/3] edit-mode-tests: gotreceipts results --forget TestResults/edit-mode.xml && unity test . ...
+Error: The project at "<folder>" is already open in a running Editor (PID <number>). Close it and run the command again.
+[2/3] edit-mode-tests: FAIL (exit code 6, 2.9 s)
+```
+
+That is quick, and it is never a pass by mistake. But with this policy every branch needs G0, so every push needs a gate run, and nobody closes the Editor for every push. There are two ways out. The first is the one this stack is made for.
+
+**1. A second folder for the gate.** git can give one repository a second working folder. The Editor keeps the first one, and the gate runs in the second. Make it once, from the folder of the project:
 
 ```
 git worktree add --detach ../my-game-gate
 ```
 
-Then, for each commit that needs a record, in that second folder:
+Then, in that second folder, for each commit that needs a record:
 
 ```
 git checkout --detach <branch>
 gotreceipts gate --for <branch>
 ```
 
-The record is kept in the repository and not in a folder, so a push from the first folder finds it. The price: Unity builds a second `Library/` folder there. That costs disk space, and time on the first run. On Windows, read "Line endings" below first.
+- `git checkout --detach <branch>` puts the newest commit of the branch into the second folder. The branch itself stays checked out in the first folder, where you work.
+- `--for <branch>` says which branch the level is for. The second folder is on no branch, so without it the gate answers `CANNOT RUN: no branch is checked out, so give --level or --for`.
+
+The record is kept in the repository, and not in a folder. So the folder of the Editor finds it: `gotreceipts verify` there says `PASS`, and a push from there asks in the same place.
+
+Tried on Windows, with the sample project open in an Editor. In the folder of the Editor the gate failed as shown above. In a second folder the whole gate passed at G1 in 38 seconds, on its first run there. `gotreceipts verify` in the first folder then found the record.
+
+What it costs, and what to know:
+
+- **A second `Library/` folder.** Unity builds one in the second folder: 14 MB for the sample, far more for a real project, and time on the first run.
+- **Only what is committed is tested.** The second folder holds the commit. A change that is saved in the Editor and not committed is not in it. That is what a record is: a statement about one commit.
+- **Run the gate in the second folder only.** A run in the folder of the Editor fails, and that failed run is then the newest record of the commit: `gotreceipts verify` says `REFUSED`, also when the second folder passed a minute before. Run the gate in the second folder again.
+- **The Editor writes one settings file when it first opens a project:** `ProjectSettings/PackageManagerSettings.asset`. Commit it. Until then git sees a new file in the folder of the Editor, and the gate does not start there: `there are uncommitted changes`. Tried: after the commit, opening the project again left no changed file. The sample project has this file.
+- On Windows, read "Line endings" below first.
 
 **2. Fewer branches that need a gate.** The last tier of this policy, `"*"`, is what asks every branch for a record. Name the guarded branches instead:
 
@@ -229,7 +252,7 @@ The price: adding a package needs a signature, once a signer is listed.
 - The Editor version that `ProjectSettings/ProjectVersion.txt` names, with a licence that is active on the machine.
 - `gotreceipts` as a command of its own, because the checks call it by name: `npm install -g gotreceipts`.
 - `TestResults/` in the `.gitignore` of the project. The gate fails when a run leaves a changed file behind, and a result file that git sees is one.
-- The Editor closed while the gate runs. See "The Editor has to be closed" above.
+- No Editor open on the folder the gate runs in. To keep yours open, give the gate a second folder: see "While the Editor is open" above.
 - On Windows: line endings that stay as Unity wrote them. See "Line endings" below.
 - Time. On a new clone Unity first builds its `Library/` folder, and for a real project that takes long. Each test check may run for 30 minutes: change `timeoutMinutes` if yours needs more. The first check may run for 5.
 - Tried with Unity 6000.3 and version 1.3 of the command line tool, on Windows. Not tried on macOS or Linux.
