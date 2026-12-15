@@ -52,7 +52,7 @@ A stack is a folder in [`stacks/`](stacks): a policy, the files a project is rec
 |---|---|---|---|
 | [`pnpm-turbo`](stacks/pnpm-turbo/README.md) | Web projects with pnpm and Turborepo | `pnpm-lock.yaml` and `turbo.json` | `lint`, `types`, `tests`, `build` |
 | [`python`](stacks/python/README.md) | Python projects with ruff, pytest and pip-audit | `pyproject.toml` | `lint`, `tests`, `audit` |
-| [`unity`](stacks/unity/README.md) | Unity projects, tested through the Unity command line tool | `ProjectSettings/ProjectVersion.txt` | `edit-mode-tests`, `play-mode-tests` |
+| [`unity`](stacks/unity/README.md) | Unity projects, tested through the Unity command line tool | `ProjectSettings/ProjectVersion.txt` | `project-sound`, `edit-mode-tests`, `play-mode-tests` |
 | [`generic`](stacks/generic/README.md) | Any other project | Nothing. Ask for it: `--stack generic` | Empty slots for your own commands |
 
 `gotreceipts init --list` shows the same list.
