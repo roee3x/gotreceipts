@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "tool": {
+    "name": "gotreceipts",
+    "version": "0.5.0"
+  },
+  "commit": "855558580df2ad17d1fb111f7b0e6945637d0d13",
+  "tree": "551b3280d4b85d63156e7c06c00e70c55b85c098",
+  "branch": "feature/unity-open-editor",
+  "level": "G2",
+  "policyId": "sha256:727f1dd70d7ef57bd07c1b7026d54d5a0804f1b6f18db1640e07cff41fa10fe6",
+  "result": "pass",
+  "reason": "all 5 checks passed",
+  "startedAt": "2026-12-15T15:58:07.912Z",
+  "finishedAt": "2026-12-15T16:00:22.705Z",
+  "checks": [
+    {
+      "name": "types",
+      "command": "npm run check",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 661,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 1040,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "tests",
+      "command": "npm test",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 128948,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "package",
+      "command": "npm run smoke",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 3775,
+      "reason": "exit code 0"
+    },
+    {
+      "name": "private-words",
+      "command": "node dist/cli.js words",
+      "status": "pass",
+      "exitCode": 0,
+      "timedOut": false,
+      "durationMs": 367,
+      "reason": "exit code 0"
+    }
+  ],
+  "platform": {
+    "os": "win32",
+    "arch": "x64",
+    "node": "v24.13.0"
+  }
+}
