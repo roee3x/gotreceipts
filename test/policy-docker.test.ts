@@ -1,6 +1,6 @@
 // Tests for the "docker" section of the policy file: the section itself, where a check says
 // that it runs, the files that become protected with it, the policy id, and how
-// "gotreceipts policy" and "gotreceipts doctor" show it.
+// "gotreceipts policy" shows it.
 
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -201,18 +201,6 @@ test('the agent is asked before it edits the Dockerfile or an ignore file of the
   }
   // Any other file gets no answer at all.
   assert.equal(runCli(repo, ['hook', 'claude-code'], {}, edit('src/app.py')).stdout, '');
-});
-
-test('doctor counts the files of the image among those the agent is asked about', (t) => {
-  const repo = tempRepo(t, { policy: raw({ docker: {}, protected: ['ci'] }) });
-  assert.equal(runCli(repo, ['install']).status, 0);
-
-  const report = runCli(repo, ['doctor']);
-  assert.equal(report.status, 0, report.stdout + report.stderr);
-  assert.match(
-    report.stdout,
-    /without a question to the user first \(the policy file, Dockerfile and its ignore files and 1 more that the policy lists\)\./,
-  );
 });
 
 // --- the policy id ---

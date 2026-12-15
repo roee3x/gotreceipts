@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 
+import { findDocker, type Found } from '../docker/image.ts';
 import type { Io } from '../main.ts';
 import { alwaysProtected, protectedPatterns, type Policy } from '../policy/policy.ts';
 import { readAgentState, SETTINGS_FILE } from './claude-code.ts';
@@ -44,8 +45,11 @@ export interface Inspection {
   readonly guarded: readonly string[];
   /** How many protected files or patterns the policy lists, on top of the ones that are always protected. */
   readonly protectedListed: number;
-  /** Set when the policy runs its checks in a Docker image: the file that builds the image. */
-  readonly image?: { readonly file: string };
+  /**
+   * Set when the policy runs its checks in a Docker image: the file that builds the image,
+   * and whether Docker answers on this machine.
+   */
+  readonly image?: { readonly file: string; readonly docker: Found };
   /** The names of those whose signature counts as an approval. Empty: the policy is not locked. */
   readonly signers: readonly string[];
   /** The branch patterns that ask for an approval of every commit. */
@@ -89,7 +93,7 @@ export function inspect(root: string, policy: Policy): Inspection {
     levels: policy.levels.length,
     guarded: policy.tiers.map((tier) => tier.branch),
     protectedListed: protectedPatterns(policy).length - alwaysProtected(policy).length,
-    ...(policy.docker === undefined ? {} : { image: { file: policy.docker.file } }),
+    ...(policy.docker === undefined ? {} : { image: { file: policy.docker.file, docker: findDocker() } }),
     signers: (policy.approval?.signers ?? []).map((signer) => signer.name),
     approvalBranches: policy.tiers.filter((tier) => tier.needsApproval === true).map((tier) => tier.branch),
     travel: policy.travel === true,
@@ -156,6 +160,13 @@ function recordLines(inspection: Inspection): string[] {
         'another clone gets them with "gotreceipts fetch", and "gotreceipts audit" reads them there',
       ]
     : ['STAY IN THIS CLONE: another clone, and CI, cannot see them', 'they are sent only when someone runs "gotreceipts send"'];
+}
+
+function imageLines(image: NonNullable<Inspection['image']>): string[] {
+  const where = `the checks run in the image that ${image.file} builds`;
+  return image.docker.ok
+    ? [`OK: Docker answers (server ${image.docker.docker.version})`, where]
+    : ['NOT READY: the gate cannot run on this machine until Docker answers', image.docker.problem, where];
 }
 
 function hookLines(finding: HookFinding): string[] {
@@ -231,6 +242,7 @@ function rowsOf(inspection: Inspection): Row[] {
     ['policy file', policyLines(inspection)],
     ['approval', approvalLines(inspection)],
     ['records', recordLines(inspection)],
+    ...(inspection.image === undefined ? [] : [['docker', imageLines(inspection.image)] as Row]),
     [PART.gitHook, hookLines(inspection.prePush)],
     [PART.agentHook, agentLines(inspection.claudeCode)],
     [PART.skill, skillLines(inspection.skill)],
