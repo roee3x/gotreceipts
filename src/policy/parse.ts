@@ -1,9 +1,12 @@
 import { isObject, type JsonObject } from '../json.ts';
 import {
   DEFAULT_APPROVAL_HOURS,
+  DEFAULT_BUILD_TIMEOUT_MINUTES,
+  DEFAULT_DOCKER_FILE,
   DEFAULT_MAX_AGE_HOURS,
   DEFAULT_TIMEOUT_MINUTES,
   type Check,
+  type DockerSettings,
   type Expect,
   type ExpectCount,
   type Level,
@@ -29,7 +32,7 @@ export type PolicyResult =
 /** Reports one problem: where in the file it is, and what is wrong there. */
 type Fail = (where: string, problem: string) => void;
 
-const SETTINGS = ['schema', 'levels', 'tiers', 'record', 'protected', 'approval', 'travel'];
+const SETTINGS = ['schema', 'levels', 'tiers', 'record', 'protected', 'approval', 'travel', 'docker'];
 
 /** Reads a policy from the text of gotreceipts.json. */
 export function parsePolicy(text: string): PolicyResult {
@@ -50,7 +53,11 @@ export function parsePolicy(text: string): PolicyResult {
   noUnknownKeys(raw, '', SETTINGS, fail);
   if (raw['schema'] !== 1) fail('schema', 'must be 1');
 
-  const levels = readLevels(raw['levels'], fail);
+  // The image is read before the levels, because a check may say where it runs only when
+  // there is more than one place. A section that is there and wrong still counts as "there":
+  // its own mistake is reported once, and not again as "no image" for every check.
+  const docker = readDocker(raw['docker'], fail);
+  const levels = readLevels(raw['levels'], raw['docker'] !== undefined, fail);
 
   // The approval is read before the tiers, because a tier may ask for an approval only when
   // someone can give it. When the approval section itself is wrong, a tier is not blamed for
@@ -78,6 +85,7 @@ export function parsePolicy(text: string): PolicyResult {
       ...(protectedFiles.length > 0 ? { protected: protectedFiles } : {}),
       ...(approval.signers.length > 0 ? { approval } : {}),
       ...(travel ? { travel: true as const } : {}),
+      ...(docker === undefined ? {} : { docker }),
     },
   };
 }
@@ -146,7 +154,7 @@ function isRegularExpression(source: string, where: string, fail: Fail): boolean
 
 // --- levels, and the checks of each ---
 
-function readLevels(value: unknown, fail: Fail): Level[] {
+function readLevels(value: unknown, hasImage: boolean, fail: Fail): Level[] {
   if (!Array.isArray(value) || value.length === 0) {
     fail('levels', 'must be a list with at least one level');
     return [];
@@ -155,7 +163,7 @@ function readLevels(value: unknown, fail: Fail): Level[] {
   // The name of a check is unique in the whole policy, not only in its level.
   const checkNames = new Set<string>();
   value.forEach((rawLevel: unknown, index) => {
-    const level = readLevel(rawLevel, `levels[${index}]`, levels, checkNames, fail);
+    const level = readLevel(rawLevel, `levels[${index}]`, levels, checkNames, hasImage, fail);
     if (level !== undefined) levels.push(level);
   });
 
@@ -167,7 +175,14 @@ function readLevels(value: unknown, fail: Fail): Level[] {
   return levels;
 }
 
-function readLevel(value: unknown, where: string, before: readonly Level[], checkNames: Set<string>, fail: Fail): Level | undefined {
+function readLevel(
+  value: unknown,
+  where: string,
+  before: readonly Level[],
+  checkNames: Set<string>,
+  hasImage: boolean,
+  fail: Fail,
+): Level | undefined {
   const raw = readObject(value, where, ['name', 'checks'], fail);
   if (raw === undefined) return undefined;
 
@@ -179,15 +194,15 @@ function readLevel(value: unknown, where: string, before: readonly Level[], chec
     fail(`${where}.checks`, 'must be a list');
   } else {
     rawChecks.forEach((rawCheck: unknown, index) => {
-      const check = readCheck(rawCheck, `${where}.checks[${index}]`, checkNames, fail);
+      const check = readCheck(rawCheck, `${where}.checks[${index}]`, checkNames, hasImage, fail);
       if (check !== undefined) checks.push(check);
     });
   }
   return name === undefined ? undefined : { name, checks };
 }
 
-function readCheck(value: unknown, where: string, checkNames: Set<string>, fail: Fail): Check | undefined {
-  const raw = readObject(value, where, ['name', 'run', 'timeoutMinutes', 'expect'], fail);
+function readCheck(value: unknown, where: string, checkNames: Set<string>, hasImage: boolean, fail: Fail): Check | undefined {
+  const raw = readObject(value, where, ['name', 'run', 'timeoutMinutes', 'expect', 'where'], fail);
   if (raw === undefined) return undefined;
 
   const name = readName(raw['name'], `${where}.name`, 'check', (taken) => checkNames.has(taken), fail);
@@ -196,7 +211,28 @@ function readCheck(value: unknown, where: string, checkNames: Set<string>, fail:
   const timeoutMinutes = readNumberAboveZero(raw['timeoutMinutes'], `${where}.timeoutMinutes`, DEFAULT_TIMEOUT_MINUTES, fail);
   const expect = readExpect(raw['expect'], `${where}.expect`, fail);
 
-  return name === undefined || run === undefined ? undefined : { name, run, timeoutMinutes, expect };
+  const place = readWhere(raw['where'], `${where}.where`, hasImage, fail);
+
+  if (name === undefined || run === undefined || place === undefined) return undefined;
+  // The usual place is the same as not written, so it is left out and the policy id stays the same.
+  return { name, run, timeoutMinutes, expect, ...(place === 'machine' && hasImage ? { where: 'machine' as const } : {}) };
+}
+
+/**
+ * Where a check runs: in the image, or on the machine itself. Undefined when what is written is
+ * wrong. Without a "docker" section there is one place only, the machine.
+ */
+function readWhere(value: unknown, where: string, hasImage: boolean, fail: Fail): 'image' | 'machine' | undefined {
+  if (value === undefined) return hasImage ? 'image' : 'machine';
+  if (value !== 'image' && value !== 'machine') {
+    fail(where, 'must be "image" or "machine"');
+    return undefined;
+  }
+  if (value === 'image' && !hasImage) {
+    fail(where, 'the policy has no "docker" section, so there is no image to run in');
+    return undefined;
+  }
+  return value;
 }
 
 /** A single | that is not part of ||. */
@@ -432,6 +468,31 @@ function readProtected(value: unknown, fail: Fail): string[] {
     }
   });
   return files;
+}
+
+// --- docker: the image the checks run in ---
+
+function readDocker(value: unknown, fail: Fail): DockerSettings | undefined {
+  if (value === undefined) return undefined;
+  const raw = readObject(value, 'docker', ['file', 'buildTimeoutMinutes'], fail);
+  if (raw === undefined) return undefined;
+
+  const buildTimeoutMinutes = readNumberAboveZero(raw['buildTimeoutMinutes'], 'docker.buildTimeoutMinutes', DEFAULT_BUILD_TIMEOUT_MINUTES, fail);
+  const file = raw['file'] ?? DEFAULT_DOCKER_FILE;
+  if (typeof file !== 'string' || file.trim() === '' || file !== file.trim()) {
+    fail('docker.file', 'must be the path of a Dockerfile, with no spaces around it');
+    return undefined;
+  }
+  if (file.includes('\\')) {
+    fail('docker.file', 'use forward slashes (/), also on Windows');
+    return undefined;
+  }
+  // A path with a drive letter, or one that leaves the repository, is not a path inside it.
+  if (file.split('/').some((part) => part.trim() === '' || part === '.' || part === '..' || part.includes(':'))) {
+    fail('docker.file', 'must be a path from the top of the repository, such as "Dockerfile" or "docker/Dockerfile"');
+    return undefined;
+  }
+  return { file, buildTimeoutMinutes };
 }
 
 // --- travel ---

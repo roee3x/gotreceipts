@@ -5,7 +5,7 @@ import { readOptions } from '../options.ts';
 import { knownTarget, policyInCommit } from './committed.ts';
 import { policyId } from './hash.ts';
 import { loadPolicy } from './load.ts';
-import { checksForLevel, POLICY_FILE_NAME, protectedPatterns, type Policy } from './policy.ts';
+import { alwaysProtected, checksForLevel, POLICY_FILE_NAME, protectedPatterns, type Policy } from './policy.ts';
 
 export const POLICY_USAGE = [
   'Usage: gotreceipts policy [options]',
@@ -49,10 +49,28 @@ function branchLines(policy: Policy): string[] {
   ];
 }
 
+/** Where the checks run, when the policy says that they run in a Docker image. Nothing otherwise: then it is the machine. */
+function imageLines(policy: Policy): string[] {
+  const { docker } = policy;
+  if (docker === undefined) return [];
+  const onTheMachine = policy.levels.flatMap((level) => level.checks.filter((check) => check.where === 'machine').map((check) => check.name));
+  return [
+    'Where the checks run',
+    `  inside a Docker image, which the gate builds from the commit under test: ${docker.file}`,
+    `  the build may take ${docker.buildTimeoutMinutes} minutes`,
+    ...(onTheMachine.length === 0 ? [] : [`  on the machine itself, as the policy says for them: ${onTheMachine.join(', ')}`]),
+  ];
+}
+
 function protectedLines(policy: Policy): string[] {
+  const always = alwaysProtected(policy);
+  const why = (pattern: string): string => {
+    if (pattern === POLICY_FILE_NAME) return '   (always, listed or not)';
+    return always.includes(pattern) ? '   (always: it decides what is in the image the checks run in)' : '';
+  };
   return [
     'Protected files (a change to one of these is a change to the gate itself)',
-    ...protectedPatterns(policy).map((pattern) => `  ${pattern}${pattern === POLICY_FILE_NAME ? '   (always, listed or not)' : ''}`),
+    ...protectedPatterns(policy).map((pattern) => `  ${pattern}${why(pattern)}`),
   ];
 }
 
@@ -86,7 +104,15 @@ function closingLines(policy: Policy): string[] {
  * "init" shows the policy it wrote the same way.
  */
 export function showPolicy(io: Io, policy: Policy): void {
-  const blocks = [[`Policy id: ${policyId(policy)}`], levelLines(policy), branchLines(policy), protectedLines(policy), approvalLines(policy), closingLines(policy)];
+  const blocks = [
+    [`Policy id: ${policyId(policy)}`],
+    levelLines(policy),
+    imageLines(policy),
+    branchLines(policy),
+    protectedLines(policy),
+    approvalLines(policy),
+    closingLines(policy),
+  ].filter((block) => block.length > 0);
   for (const [index, block] of blocks.entries()) {
     if (index > 0) io.out('');
     for (const line of block) io.out(line);
