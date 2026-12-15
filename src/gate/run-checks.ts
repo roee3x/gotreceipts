@@ -1,13 +1,25 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 
+import { commitOfImage, runArguments, stopContainer, type DockerTool } from '../docker/image.ts';
+import { killTree, OWN_GROUP } from '../kill-tree.ts';
 import type { Check } from '../policy/policy.ts';
 
 export type CheckStatus = 'pass' | 'fail' | 'skipped';
+
+/** The image the checks of a run are started in: what Docker calls it, and the commit it has to carry. */
+export interface Image {
+  readonly docker: DockerTool;
+  readonly id: string;
+  readonly commit: string;
+}
 
 /** What happened to one check. */
 export interface CheckResult {
   readonly name: string;
   readonly command: string;
+  /** Set when the check ran in a container of the image. Left out when it ran on the machine itself. */
+  readonly where?: 'image';
   readonly status: CheckStatus;
   /** The exit code, or null when the check was killed or never started. */
   readonly exitCode: number | null;
@@ -51,33 +63,21 @@ export function unmetExpectation(check: Check, output: string): string | undefin
   return undefined;
 }
 
-/** Stops a check and everything it started. */
-function killTree(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-    return;
-  }
-  try {
-    // The check was started as the leader of its own process group, so this reaches its children too.
-    process.kill(-child.pid, 'SIGKILL');
-  } catch {
-    child.kill('SIGKILL');
-  }
-}
-
 /**
  * Runs one check as its own process and waits for it.
  *
- * The command runs through the system shell, exactly as written in the policy.
+ * On the machine, the command runs through the system shell, exactly as written in the policy.
+ * With an image, it runs in a new container of that image, unless the check says "machine".
  * Its exit code is read directly from the process. Nothing sits between the check and the gate.
  */
-export function runCheck(check: Check, cwd: string, onOutput: (chunk: string) => void): Promise<CheckResult> {
+export function runCheck(check: Check, cwd: string, onOutput: (chunk: string) => void, image?: Image): Promise<CheckResult> {
   return new Promise((resolve) => {
     const started = Date.now();
     let output = '';
     let timedOut = false;
     let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const inImage = image !== undefined && check.where !== 'machine';
 
     const finish = (status: CheckStatus, exitCode: number | null, reason: string): void => {
       if (settled) return;
@@ -86,6 +86,7 @@ export function runCheck(check: Check, cwd: string, onOutput: (chunk: string) =>
       resolve({
         name: check.name,
         command: check.run,
+        ...(inImage ? { where: 'image' as const } : {}),
         status,
         exitCode,
         timedOut,
@@ -94,16 +95,34 @@ export function runCheck(check: Check, cwd: string, onOutput: (chunk: string) =>
       });
     };
 
-    const child = spawn(check.run, {
-      cwd,
-      shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      detached: process.platform !== 'win32',
-    });
+    // The stale image: before a check starts, the image is asked which commit it carries.
+    if (inImage) {
+      const carried = commitOfImage(image.docker, image.id);
+      if (carried !== image.commit) {
+        finish(
+          'fail',
+          null,
+          carried === undefined
+            ? 'Docker does not have the image, or the image does not say which commit it was built from. A builder that keeps its results to itself does this: see "docker buildx ls"'
+            : `the image was built from another commit (${carried.slice(0, 7)}), and not from the one under test`,
+        );
+        return;
+      }
+    }
 
-    const timer = setTimeout(() => {
+    // In the image, the command line is handed to the shell of a new container, as one piece.
+    // No shell of this machine reads it. On the machine, it runs through the system shell.
+    const container = inImage ? `gotreceipts-${randomBytes(6).toString('hex')}` : undefined;
+    const options = { cwd, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'], windowsHide: true, ...OWN_GROUP };
+    const child =
+      container === undefined || image === undefined
+        ? spawn(check.run, { ...options, shell: true })
+        : spawn(image.docker.program, runArguments(image.docker, container, image.id, check.run), options);
+
+    timer = setTimeout(() => {
       timedOut = true;
+      // Ending "docker run" does not end the container it started, so the container is stopped first.
+      if (container !== undefined && image !== undefined) stopContainer(image.docker, container);
       killTree(child);
     }, check.timeoutMinutes * 60_000);
 
@@ -152,7 +171,7 @@ export interface RunHooks {
  * Every check gets a result. A check that did not run is reported as skipped, never left out,
  * so the list of results always has as many entries as the list of checks.
  */
-export async function runChecks(checks: readonly Check[], cwd: string, hooks: RunHooks): Promise<CheckResult[]> {
+export async function runChecks(checks: readonly Check[], cwd: string, hooks: RunHooks, image?: Image): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   let failed = false;
 
@@ -171,7 +190,7 @@ export async function runChecks(checks: readonly Check[], cwd: string, hooks: Ru
       };
     } else {
       hooks.onStart(check, position, checks.length);
-      result = await runCheck(check, cwd, hooks.onOutput);
+      result = await runCheck(check, cwd, hooks.onOutput, image);
       if (result.status !== 'pass') failed = true;
     }
     results.push(result);
