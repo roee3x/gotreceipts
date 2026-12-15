@@ -192,14 +192,17 @@ export async function startChecksAgain({ root, commit, waitMinutes, say }: Check
     say(`    If ${one ? 'it' : 'one'} then fails for the lack of this approval: ${BY_HAND}`);
     return;
   }
-  say(
-    `    Waiting for ${one ? 'it' : 'them'} to end, for ${minutesCounted(waitMinutes)} at most. The approval is signed and sent: Ctrl+C stops the waiting, and nothing else`,
-  );
 
-  // The real clock, the real GitHub, and Ctrl+C as the way to stop.
+  // Ctrl+C is caught first, and only then is the waiting announced. The other way round, a
+  // Ctrl+C that came between the two would end the command on the spot, with no verdict line,
+  // right after the line that says it stops the waiting and nothing else.
   const byCtrlC = stoppableByCtrlC();
   let waited: Waited;
   try {
+    say(
+      `    Waiting for ${one ? 'it' : 'them'} to end, for ${minutesCounted(waitMinutes)} at most. The approval is signed and sent: Ctrl+C stops the waiting, and nothing else`,
+    );
+    // The real clock, the real GitHub, and Ctrl+C as the way to stop.
     waited = await waitForRuns(
       going.map((run) => run.id),
       waitMinutes * 60_000,
