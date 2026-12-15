@@ -401,6 +401,179 @@ test('without "--since" only the newest commit is looked at, and an id of zeros 
   assert.equal(lastLine(nothing.stdout), `VERDICT: PASS (nothing entered "develop" after commit ${secondMerge.slice(0, 7)})`);
 });
 
+// --- a new branch ---
+//
+// A branch that is made at a commit of "main" starts with what entered "main" back then.
+// Nothing new entered anywhere. So that commit is judged as the entry it was: into "main".
+// Judged as an entry into the new branch, it would lack a signature "for the new branch"
+// that nobody was ever asked for.
+
+/** What CI gives as "the commit before" for a branch that was not there before. */
+const NEW_BRANCH = '0'.repeat(40);
+
+/**
+ * A policy with more than one rung. A version branch and develop ask for level G1. A release
+ * branch and main ask for G1 too, and for an approval of every commit. A feature branch asks for G0.
+ */
+function rungsPolicyFor(owner: TestKey): Record<string, unknown> {
+  const check = (name: string): Record<string, string> => ({ name, run: 'node checks/pass.js' });
+  return ownerPolicy(owner, {
+    protected: ['checks'],
+    travel: true,
+    levels: [
+      { name: 'G0', checks: [check('build')] },
+      { name: 'G1', checks: [check('extra')] },
+    ],
+    tiers: [
+      { branch: 'feature/*', level: 'G0' },
+      { branch: 'develop', level: 'G1' },
+      { branch: 'version/*', level: 'G1' },
+      { branch: 'release/*', level: 'G1', needsApproval: true },
+      { branch: 'main', level: 'G1', needsApproval: true },
+    ],
+  });
+}
+
+/** Runs the gate at level G1 on the commit that is checked out, and sends its record to the remote. */
+function gateHighAndSend(repo: string): void {
+  const gated = runCli(repo, ['gate', '--level', 'G1']);
+  assert.equal(gated.status, 0, gated.stdout + gated.stderr);
+  const sent = runCli(repo, ['send']);
+  assert.equal(sent.status, 0, sent.stdout + sent.stderr);
+}
+
+/** The owner signs the commit that is checked out for "main". With "travel", the approval goes to the remote. */
+function approveForMain(s: Scene): void {
+  const approved = runCli(s.work, ['approve', '--for', 'main', '--key', s.owner.file], {}, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+}
+
+/** Makes a branch on the remote at a commit, the way a person makes a version branch. */
+function newBranch(s: Scene, name: string, commit: string): void {
+  const pushed = gitIn(s.work, 'push', '--quiet', 'origin', `${commit}:refs/heads/${name}`);
+  assert.equal(pushed.status, 0, pushed.stderr);
+}
+
+/** The line that says a commit is judged as the entry into another branch that it was. */
+function enteredBefore(other: string, branch: string): string {
+  return `      this commit entered "${other}" before. It is judged as that entry: "${other}" asks for at least as much as "${branch}"\n`;
+}
+
+test('a new branch that starts at the newest commit of "main" holds nothing new: the commit is judged as the entry into "main" it was', (t) => {
+  const s = scene(t, rungsPolicyFor);
+  // A change to a protected file, with its record and the owner's signature for "main".
+  const commit = commitFile(s.work, 'checks/pass.js', "console.log('another check');\n");
+  gateHighAndSend(s.work);
+  approveForMain(s);
+  const merge = mergeInto(s, 'main', commit);
+  assert.equal(audit(t, s, ['main', '--since', s.base]).status, 0);
+
+  newBranch(s, 'version/1.0', merge);
+  const result = audit(t, s, ['version/1.0', '--since', NEW_BRANCH]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`  ${merge.slice(0, 7)} merged commit ${commit.slice(0, 7)}: OK\n${enteredBefore('main', 'version/1.0')}`), result.stdout);
+  assert.ok(result.stdout.includes(`      policy: the one "main" held before, at commit ${s.base.slice(0, 7)}\n`), result.stdout);
+  assert.match(result.stdout, /\n {6}1 protected file is not the same as on "main" before: checks\/pass\.js\n/);
+  assert.match(result.stdout, /\n {6}record: G1 record, passed 0\.0 hours before, as level G1 asked\n/);
+  assert.match(
+    result.stdout,
+    /\n {6}approval: by owner, 0\.0 hours before\. Needed because every commit that enters "main" needs one, and it would change a protected file\n/,
+  );
+  assert.equal(lastLine(result.stdout), 'VERDICT: PASS (the entry into "version/1.0" had what the policy asked for)');
+});
+
+test('the same holds for a new branch that starts further back on "main"', (t) => {
+  const s = scene(t, rungsPolicyFor);
+  commitFile(s.work, 'checks/pass.js', "console.log('another check');\n");
+  gateHighAndSend(s.work);
+  approveForMain(s);
+  const firstMerge = mergeInto(s, 'main', head(s.work));
+
+  commitFile(s.work, 'data.txt', 'later\n');
+  gateHighAndSend(s.work);
+  approveForMain(s);
+  mergeInto(s, 'main', head(s.work));
+
+  // The branch is made at the commit "main" pointed to one merge ago.
+  newBranch(s, 'version/1.0', firstMerge);
+  const result = audit(t, s, ['version/1.0', '--since', NEW_BRANCH]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(enteredBefore('main', 'version/1.0')), result.stdout);
+  assert.equal(lastLine(result.stdout), 'VERDICT: PASS (the entry into "version/1.0" had what the policy asked for)');
+});
+
+test('a commit that came into "main" from the side was never what "main" pointed to: a new branch there is judged as its own entry', (t) => {
+  const s = scene(t, rungsPolicyFor);
+  const commit = commitFile(s.work, 'checks/pass.js', "console.log('another check');\n");
+  gateHighAndSend(s.work);
+  approveForMain(s);
+  mergeInto(s, 'main', commit);
+
+  // Not the merge: the commit that was merged in. "main" holds it, and never pointed to it.
+  newBranch(s, 'version/1.0', commit);
+  const result = audit(t, s, ['version/1.0', '--since', NEW_BRANCH]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /entered "main" before/);
+  assert.match(
+    result.stdout,
+    /\n {6}approval: NONE THAT COUNTS \(there is no approval of this commit for "version\/1\.0"\)\. Needed because it would change a protected file\n/,
+  );
+});
+
+test('a commit that entered "main" without its signature is not excused on a new branch', (t) => {
+  const s = scene(t, rungsPolicyFor);
+  // Merged around the tool: a record, and no signature.
+  const commit = commitFile(s.work, 'checks/pass.js', "console.log('a weaker check');\n");
+  gateHighAndSend(s.work);
+  const merge = mergeInto(s, 'main', commit);
+  assert.equal(audit(t, s, ['main', '--since', s.base]).status, 1);
+
+  newBranch(s, 'version/1.0', merge);
+  const result = audit(t, s, ['version/1.0', '--since', NEW_BRANCH]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`  ${merge.slice(0, 7)} merged commit ${commit.slice(0, 7)}: NOT AS ASKED`), result.stdout);
+  assert.doesNotMatch(result.stdout, /entered "main" before/);
+  assert.match(result.stdout, /approval: NONE THAT COUNTS \(there is no approval of this commit for "version\/1\.0"\)/);
+  assert.match(result.stdout, /VERDICT: FAIL \(the entry into "version\/1\.0" had not what the policy asked for\)/);
+});
+
+test('a branch that asks for less does not speak for a new branch that asks for more', (t) => {
+  const s = scene(t, rungsPolicyFor);
+  // On a feature branch of the remote, with the record a feature branch needs and no more.
+  const commit = commitFile(s.work, 'data.txt', 'changed\n');
+  gateAndSend(s.work);
+  assert.equal(gitIn(s.work, 'push', '--quiet', 'origin', 'feature/thing').status, 0);
+
+  newBranch(s, 'version/1.0', commit);
+  const result = audit(t, s, ['version/1.0', '--since', NEW_BRANCH]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /entered "feature\/thing" before/);
+  assert.match(result.stdout, /\n {6}record: NONE THAT COUNTS for level G1 /);
+});
+
+test('a branch that asks for no approval does not speak for a new branch that asks for one of every commit', (t) => {
+  const s = scene(t, rungsPolicyFor);
+  const commit = commitFile(s.work, 'data.txt', 'changed\n');
+  gateHighAndSend(s.work);
+  const merge = mergeInto(s, 'develop', commit);
+  assert.equal(audit(t, s, ['develop', '--since', s.base]).status, 0);
+
+  newBranch(s, 'release/1', merge);
+  const result = audit(t, s, ['release/1', '--since', NEW_BRANCH]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /entered "develop" before/);
+  assert.match(
+    result.stdout,
+    /\n {6}approval: NONE THAT COUNTS \(there is no approval of this commit for "release\/1"\)\. Needed because every commit that enters "release\/1" needs one\n/,
+  );
+
+  // The other way round it holds: a version branch asks for no more than develop does.
+  newBranch(s, 'version/1.0', merge);
+  const lower = audit(t, s, ['version/1.0', '--since', NEW_BRANCH]);
+  assert.equal(lower.status, 0, lower.stdout + lower.stderr);
+  assert.ok(lower.stdout.includes(enteredBefore('develop', 'version/1.0')), lower.stdout);
+});
+
 test('the audit cannot run on part of the history, or from a commit that is not on the branch', (t) => {
   const s = scene(t);
   const commit = commitFile(s.work, 'data.txt', 'changed\n');
