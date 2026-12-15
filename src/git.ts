@@ -164,6 +164,21 @@ export function isAncestor(root: string, older: string, newer: string): boolean 
   return git(['merge-base', '--is-ancestor', older, newer], root).ok;
 }
 
+/**
+ * True when a branch whose newest commit is `tip` once pointed to `commit`: the commit is on
+ * the branch's own line, the chain of first parents.
+ *
+ * A commit that only came in from the side, through a merge, is part of the history and is
+ * not on that line. The branch never pointed to it, so its files were never what the branch held.
+ */
+export function isOnOwnLine(root: string, commit: string, tip: string): boolean {
+  if (commit === tip) return true;
+  // The cheap question first: most branches do not hold the commit at all.
+  if (!isAncestor(root, commit, tip)) return false;
+  const line = git(['rev-list', '--first-parent', tip], root);
+  return line.ok && line.stdout.split('\n').includes(commit);
+}
+
 export type MergedTree =
   | { readonly kind: 'clean'; readonly tree: string }
   | { readonly kind: 'conflict' }
@@ -212,6 +227,24 @@ export function fetchRef(root: string, remote: string, ref: string): boolean {
 /** True when the clone holds the commit. When it does not yet, the commit is first downloaded from a ref of the remote. */
 export function obtainCommit(root: string, remote: string, ref: string, commit: string): boolean {
   return hasCommit(root, commit) || (fetchRef(root, remote, ref) && hasCommit(root, commit));
+}
+
+/**
+ * Every branch the remote holds right now, with the commit it points to, asked from the remote
+ * itself. Undefined when the remote did not answer. Nothing is downloaded.
+ */
+export function remoteBranches(root: string, remote: string): { readonly name: string; readonly commit: string }[] | undefined {
+  const result = git(['ls-remote', '--heads', remote], root);
+  if (!result.ok) return undefined;
+  const branches: { name: string; commit: string }[] = [];
+  for (const line of result.stdout.split('\n')) {
+    // Each line is a commit, a tab, and the full name of the branch.
+    const [commit, ref] = line.trim().split(/\s+/);
+    if (commit !== undefined && isFullId(commit) && ref?.startsWith(BRANCH_PREFIX) === true) {
+      branches.push({ name: ref.slice(BRANCH_PREFIX.length), commit });
+    }
+  }
+  return branches;
 }
 
 export type RemoteBranch =

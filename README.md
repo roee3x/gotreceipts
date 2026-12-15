@@ -337,6 +337,8 @@ That is the first audit that ran in this repo's CI, on the merge of the pull req
 
 The audit judges one move of a branch, by the policy the branch held before the move. The newest commit must have come in through the merge door or the push door: with a record that was made before the merge, and with an approval where one was needed. It stops nothing. A merge that went around the tool turns the run red. The workflow of this repo is [`audit.yml`](.github/workflows/audit.yml).
 
+A new branch often starts at a commit that entered another branch before: a version branch that is made at the newest commit of `main`. Nothing new entered then. When another branch of the remote once pointed to that commit and asks for at least as much, the audit judges the commit as the entry into that branch it was, and passes it only when that entry had its record and its approval.
+
 ## The policy file
 
 One file, `gotreceipts.json`, at the top of the repository. It says which checks belong to which level, which level a commit needs before it may enter a branch, which files are protected, and whose signature counts.
