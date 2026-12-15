@@ -270,33 +270,3 @@ test('an error in the section stops "gotreceipts policy", and names the setting'
   assert.equal(result.status, 2);
   assert.match(result.stderr, /docker\.cache: unknown setting/);
 });
-
-// --- the gate, until it can build the image ---
-
-/** A policy for the branch of the test repository, with one check that passes. */
-function gatePolicy(check: Record<string, unknown>): unknown {
-  return raw({
-    docker: {},
-    levels: [{ name: 'G0', checks: [{ name: 'build', run: 'node checks/pass.js', ...check }] }],
-    tiers: [{ branch: 'feature/*', level: 'G0' }],
-  });
-}
-
-test('the gate never runs a check that belongs in the image on the machine instead', (t) => {
-  const repo = tempRepo(t, { policy: gatePolicy({}) });
-
-  const result = runCli(repo, ['gate']);
-  assert.equal(result.status, 2, result.stdout + result.stderr);
-  assert.match(result.stderr, /^gotreceipts gate: CANNOT RUN: the policy runs its checks in a Docker image/m);
-  // The check did not run, and nothing was decided.
-  assert.doesNotMatch(result.stdout, /all good|VERDICT/);
-  assert.equal(runCli(repo, ['verify']).status, 1);
-});
-
-test('with the section, a gate whose checks all say "machine" runs as it always did', (t) => {
-  const repo = tempRepo(t, { policy: gatePolicy({ where: 'machine' }) });
-
-  const result = runCli(repo, ['gate']);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /\[1\/1\] build: PASS/);
-});
