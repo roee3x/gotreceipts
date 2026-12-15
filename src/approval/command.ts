@@ -8,7 +8,6 @@ import { approvalLines, countedRecord, policyLines, policyWords } from '../door/
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { differingFiles, git, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
-import { newestOfEachKind, runsOfCommit, startFailedJobsAgain } from '../merge/github.ts';
 import { pullRequestNow, pullRequestNumber, targetOf, whyNotOpen } from '../merge/target.ts';
 import { commitAskedFor, readOptions } from '../options.ts';
 import { knownTarget, type PolicySource, type Target } from '../policy/committed.ts';
@@ -16,6 +15,7 @@ import { isProtectedPath, type Policy } from '../policy/policy.ts';
 import { countOf } from '../travel/receipt.ts';
 import { pickRemote, sendReceipts } from '../travel/remote.ts';
 import { readVersion } from '../version.ts';
+import { DEFAULT_WAIT_MINUTES, startChecksAgain } from './github-checks.ts';
 import { DEFAULT_KEY } from './key.ts';
 import { checkSignature, keyMakingCommand, signFile } from './ssh.ts';
 import { approvalText, newApproval } from './statement.ts';
@@ -51,6 +51,8 @@ export const APPROVE_USAGE = [
   '',
   'Options:',
   `  --key <file>      The private key to sign with. Default: ${DEFAULT_KEY}`,
+  '  --wait <minutes>  With --pr: how long to wait, at most, for a run of the checks on GitHub',
+  `                    that is still going. Default: ${DEFAULT_WAIT_MINUTES}. 0: do not wait`,
   '  -h, --help        Show this help',
   '',
   'An approval counts only when the public half of the key is listed in the policy that is',
@@ -62,6 +64,9 @@ export const APPROVE_USAGE = [
   '',
   'With --pr, once the approval is on the remote, GitHub is asked to start the failed runs of',
   'the checks of that commit again. A check there that waited for the approval can then pass.',
+  'GitHub does not start a run again while it is still going. So the command waits for such a',
+  'run to end, and starts it again when it ended as failed. The approval is signed and sent',
+  'before the waiting starts: Ctrl+C stops the waiting, and nothing else.',
   '',
   'To make a key and list it in the policy, in one step:',
   `  ${LIST_SIGNER}`,
@@ -235,61 +240,15 @@ function sendOn(root: string, subject: Subject): { readonly line: string; readon
   return { line: sent.kind === 'sent' ? `sent to ${remote.name}: ${countOf(sent.sent)}` : `${remote.name} already holds it` };
 }
 
-// --- 6. the checks on GitHub ---
+// --- 6. the checks on GitHub: github-checks.ts ---
 
-/** How a run is started again by hand. */
-const BY_HAND = '"Re-run failed jobs", on the page of the pull request';
-
-function runsCounted(count: number, kind: '' | 'failed '): string {
-  return `${count} ${kind}${count === 1 ? 'run' : 'runs'} of the checks of this commit`;
-}
-
-/**
- * A check on GitHub that asks for this approval failed as long as the approval was missing,
- * and sending the approval starts nothing there. So the failed runs of the commit are started
- * again, now that the remote holds it. A run that is still going cannot be started again.
- * Only the newest run of each kind is looked at: an older one no longer decides anything.
- *
- * Nothing here changes the approval: it is signed, kept and sent. The lines only say what
- * was done on GitHub, and what is left to do by hand.
- */
-function startChecksAgain(root: string, commit: string): string[] {
-  const listed = runsOfCommit(root, commit);
-  if (!listed.ok) {
-    return [`on GitHub: the runs of the checks could not be listed: ${listed.error}`, `    If a check there waits for this approval: ${BY_HAND}`];
-  }
-  const counting = newestOfEachKind(listed.value);
-  const failed = counting.filter((run) => run.status === 'completed' && run.conclusion === 'failure');
-  const going = counting.filter((run) => run.status !== 'completed');
-
-  const lines: string[] = [];
-  let started = 0;
-  for (const run of failed) {
-    const again = startFailedJobsAgain(root, run.id);
-    if (again.ok) started += 1;
-    else lines.push(`on GitHub: a failed run of the checks could not be started again: ${again.error}`, `    By hand: ${BY_HAND}`);
-  }
-  if (started > 0) lines.unshift(`on GitHub: ${runsCounted(started, 'failed ')} ${started === 1 ? 'was' : 'were'} started again`);
-
-  if (going.length > 0) {
-    const one = going.length === 1;
-    lines.push(
-      `on GitHub: ${runsCounted(going.length, '')} ${one ? 'is' : 'are'} still going, and cannot be started again before ${one ? 'it ends' : 'they end'}`,
-      `    If ${one ? 'it' : 'one'} then fails for the lack of this approval: ${BY_HAND}`,
-    );
-  }
-  if (lines.length === 0) {
-    // GitHub's list can be behind what its pages show, so the way by hand is named here too.
-    lines.push(
-      'on GitHub: no failed run of the checks of this commit was found, so nothing was started again',
-      `    If a check there still waits for this approval: ${BY_HAND}`,
-    );
-  }
-  return lines;
+/** What was given as --wait, as a number of minutes. Undefined when it is not one: "soon", "-1", nothing. */
+function minutesOf(given: string): number | undefined {
+  return /^\d+(\.\d+)?$/.test(given) ? Number(given) : undefined;
 }
 
 export async function approveCommand(args: readonly string[], io: Io): Promise<ExitCode> {
-  const start = readOptions({ command: 'approve', usage: APPROVE_USAGE, values: ['for', 'pr', 'key'], positionals: true }, args, io);
+  const start = readOptions({ command: 'approve', usage: APPROVE_USAGE, values: ['for', 'pr', 'key', 'wait'], positionals: true }, args, io);
   if (start.done) return start.code;
   const { options, positionals, cannotRun } = start;
 
@@ -299,6 +258,11 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
   if (options.pr !== undefined && (options.for !== undefined || positionals.length > 0)) {
     return cannotRun('give either --pr, or a commit with --for, not both');
   }
+  if (options.wait !== undefined && options.pr === undefined) {
+    return cannotRun('--wait belongs to --pr: it is about the runs of the checks of a pull request on GitHub');
+  }
+  const waitMinutes = options.wait === undefined ? DEFAULT_WAIT_MINUTES : minutesOf(options.wait);
+  if (waitMinutes === undefined) return cannotRun('--wait takes a number of minutes, 0 or more. 0 means: do not wait');
 
   const root = repoRoot(process.cwd());
   if (root === undefined) return cannotRun('this folder is not inside a git repository');
@@ -364,9 +328,9 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
   say(sending?.line ?? `it stays in this clone. To let another clone or CI see it: gotreceipts send ${shortCommit}`);
 
   // 8. For a pull request whose approval is now on the remote: the checks on GitHub that
-  //    failed while it was missing are started again.
+  //    failed while it was missing are started again. One that is still going is waited for.
   if (options.pr !== undefined && sending !== undefined && sending.notSent === undefined) {
-    for (const line of startChecksAgain(root, commit)) say(line);
+    await startChecksAgain({ root, commit, waitMinutes, say });
   }
 
   io.out(`VERDICT: APPROVED (commit ${shortCommit} into "${branch}", by ${signing.signer})`);
