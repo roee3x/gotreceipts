@@ -318,7 +318,7 @@ gotreceipts verify <head commit> --for <target branch>
 
 Make that job part of a check your branch rules require. Then the merge button on GitHub waits for the record, and for the signature where one is asked. The workflow of this repo is [`pull-request.yml`](.github/workflows/pull-request.yml).
 
-A pull request that needs a signature fails that job until it is signed. `gotreceipts approve --pr <number>` sends the approval, and then asks GitHub to start the failed runs of that commit again. A run that is still going cannot be started again. The command says so, and names the way by hand.
+A pull request that needs a signature fails that job until it is signed. `gotreceipts approve --pr <number>` sends the approval, and then asks GitHub to start the failed runs of that commit again. GitHub does not start a run again while it is still going, so the command waits for such a run to end (for 30 minutes at most, or as long as `--wait <minutes>` says) and starts it again when it ended as failed. The approval is signed and sent before the waiting starts: Ctrl+C stops the waiting, and nothing else.
 
 **After a merge: the audit.**
 

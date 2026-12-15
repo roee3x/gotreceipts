@@ -6,7 +6,8 @@
 // tool asked for and what came of it.
 //
 // It also knows the runs of the checks of the pull request's head commit, when the file lists
-// some: it gives them back, and it starts one again when asked.
+// some: it gives them back, and it starts one again when asked. A run that is still going can
+// be told to end after a number of requests, the way a run on GitHub ends while one waits.
 //
 // The file it reads is named by the environment variable FAKE_GH_STATE.
 
@@ -50,6 +51,13 @@ interface CheckRun {
   createdAt: string;
   /** Written by "run rerun": the files the remote held for the commit at that moment. */
   remoteHeldThen?: string[];
+  /**
+   * For a run that is still going: the run is over at this many "run list" requests from
+   * now. With 2, the next request still shows it as going, and the one after that as over.
+   */
+  listsUntilItEnds?: number;
+  /** How that run ends: "failure", "success". */
+  endsAs?: string;
 }
 
 const statePath = process.env['FAKE_GH_STATE'] ?? '';
@@ -115,6 +123,17 @@ if (args[0] === 'run' && args[1] === 'list') {
   if (state.failRunList !== undefined) fail(state.failRunList);
   // Like GitHub, it knows runs by the commit they ran on.
   const runs = valueAfter('--commit') === headNow() ? (state.runs ?? []) : [];
+  // Time passes between two requests: a run that is going comes nearer to its end, and ends.
+  for (const run of runs) {
+    if (run.listsUntilItEnds === undefined) continue;
+    run.listsUntilItEnds -= 1;
+    if (run.listsUntilItEnds > 0) continue;
+    run.status = 'completed';
+    run.conclusion = run.endsAs ?? 'success';
+    delete run.listsUntilItEnds;
+    delete run.endsAs;
+  }
+  writeFileSync(statePath, JSON.stringify(state, null, 2));
   const wanted = (valueAfter('--json') ?? '').split(',');
   const asked = runs.map((run) => Object.fromEntries(wanted.map((name) => [name, (run as unknown as Record<string, unknown>)[name]])));
   console.log(JSON.stringify(asked));
