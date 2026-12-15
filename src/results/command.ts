@@ -28,6 +28,10 @@ export const RESULTS_USAGE = [
   'A test that ended without a result ("inconclusive") counts as failed. A skipped test did',
   'not run, and is not counted as one that ran.',
   '',
+  'It also fails when a group of tests failed by itself: its set-up or its clean-up threw,',
+  'although every test in it passed. Such a group is counted as one failure and named. And',
+  'when the file itself says that the run failed, the answer is never a pass.',
+  '',
   'Options:',
   '  --forget     Delete the file, and read nothing. Put this in front of the test run. Then',
   '               a file left over from an earlier run can never be read as the result of',
@@ -35,7 +39,8 @@ export const RESULTS_USAGE = [
   '                 gotreceipts results --forget out.xml && <the test command> && gotreceipts results out.xml',
   '  -h, --help   Show this help',
   '',
-  'Exit codes: 0 = tests ran and none failed, 1 = a test failed or no test ran, 2 = the file could not be read.',
+  'Exit codes: 0 = tests ran and nothing failed, 1 = a test or a group of tests failed, or no test ran,',
+  '            2 = the file could not be read.',
 ].join('\n');
 
 /** The most failed tests that are named. A run where everything failed must not bury its own last line. */
@@ -48,6 +53,15 @@ export function countLine(counts: Counts): string {
 
 function tests(count: number): string {
   return count === 1 ? '1 test' : `${count} tests`;
+}
+
+/** Why a run with failures failed, in one sentence part: its failed tests, its failed groups, or both. */
+function whatFailed(counts: Counts): string {
+  const failedTests = counts.failed - counts.failedGroups;
+  const groups = counts.failedGroups === 1 ? '1 group of tests failed by itself' : `${counts.failedGroups} groups of tests failed by themselves`;
+  if (counts.failedGroups === 0) return `${failedTests} of ${tests(counts.ran)} failed`;
+  if (failedTests === 0) return `${groups}, although no test failed`;
+  return `${failedTests} of ${tests(counts.ran)} failed, and ${groups}`;
 }
 
 export async function resultsCommand(args: readonly string[], io: Io): Promise<ExitCode> {
@@ -86,7 +100,7 @@ export async function resultsCommand(args: readonly string[], io: Io): Promise<E
   if (counts.failedNames.length > MOST_NAMES) io.out(`  and ${counts.failedNames.length - MOST_NAMES} more`);
 
   if (counts.failed > 0) {
-    io.out(`VERDICT: FAIL (${counts.failed} of ${tests(counts.ran)} failed)`);
+    io.out(`VERDICT: FAIL (${whatFailed(counts)})`);
     return EXIT.REFUSED;
   }
   if (counts.ran === 0) {

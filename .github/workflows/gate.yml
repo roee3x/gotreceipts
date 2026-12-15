@@ -56,8 +56,11 @@ jobs:
   # kind of project, and a policy that never ran on such a project is a guess. With each
   # sample the script does what a user would do: "gotreceipts init", then "gotreceipts gate".
   #
-  # The Unity sample is left out by name: these machines have no Unity Editor. It is tried
-  # on the maintainer's machine. The last line of the script names what was not tried.
+  # Two samples are left out by name, and the last line of the script names what was not tried.
+  #   - The Unity sample, on both machines: they have no Unity Editor. It is tried on the
+  #     maintainer's machine.
+  #   - The Docker sample, on Windows: its checks run inside a Linux image, and GitHub's
+  #     Windows machines cannot run Linux containers. It is tried on the Linux machine here.
   examples:
     name: Sample projects, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -65,7 +68,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            without: --without unity
+          - os: windows-latest
+            without: --without unity --without python-docker
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,6 +101,12 @@ jobs:
           python --version
           pnpm --version
 
+      # The Docker sample needs Docker and nothing else: its tools are in its image. This
+      # step fails when the Docker server does not answer, before any sample is tried.
+      - name: Show Docker, for the Docker sample
+        if: runner.os == 'Linux'
+        run: docker version
+
       - name: Install the locked dependencies
         run: npm ci
 
@@ -102,4 +115,4 @@ jobs:
 
       # Each sample installs its own dependencies. What they are is in examples/trials.json.
       - name: Try every sample project that can run here
-        run: node scripts/try-examples.ts --without unity
+        run: node scripts/try-examples.ts ${{ matrix.without }}

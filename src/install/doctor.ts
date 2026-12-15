@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 
+import { findDocker, type Found } from '../docker/image.ts';
 import type { Io } from '../main.ts';
-import { protectedPatterns, type Policy } from '../policy/policy.ts';
+import { alwaysProtected, protectedPatterns, type Policy } from '../policy/policy.ts';
 import { readAgentState, SETTINGS_FILE } from './claude-code.ts';
 import { keptName } from './hook-script.ts';
 import { currentLauncher, findHooksFolder, readHookState, type HookName } from './hooks.ts';
@@ -42,8 +43,13 @@ export interface Inspection {
   readonly levels: number;
   /** The branch patterns the policy sets a level for. */
   readonly guarded: readonly string[];
-  /** How many protected files or patterns the policy lists, on top of the policy file itself. */
+  /** How many protected files or patterns the policy lists, on top of the ones that are always protected. */
   readonly protectedListed: number;
+  /**
+   * Set when the policy runs its checks in a Docker image: the file that builds the image,
+   * and whether Docker answers on this machine.
+   */
+  readonly image?: { readonly file: string; readonly docker: Found };
   /** The names of those whose signature counts as an approval. Empty: the policy is not locked. */
   readonly signers: readonly string[];
   /** The branch patterns that ask for an approval of every commit. */
@@ -86,7 +92,8 @@ export function inspect(root: string, policy: Policy): Inspection {
   return {
     levels: policy.levels.length,
     guarded: policy.tiers.map((tier) => tier.branch),
-    protectedListed: protectedPatterns(policy).length - 1,
+    protectedListed: protectedPatterns(policy).length - alwaysProtected(policy).length,
+    ...(policy.docker === undefined ? {} : { image: { file: policy.docker.file, docker: findDocker() } }),
     signers: (policy.approval?.signers ?? []).map((signer) => signer.name),
     approvalBranches: policy.tiers.filter((tier) => tier.needsApproval === true).map((tier) => tier.branch),
     travel: policy.travel === true,
@@ -139,7 +146,11 @@ function policyLines(inspection: Inspection): string[] {
 function approvalLines(inspection: Inspection): string[] {
   const { signers, approvalBranches } = inspection;
   if (signers.length === 0) {
-    return ['NOT LOCKED: the policy lists no signer', 'a change to a protected file, the policy file included, needs nobody\'s signature'];
+    return [
+      'NOT LOCKED: the policy lists no signer',
+      'a change to a protected file, the policy file included, needs nobody\'s signature',
+      'to list one: gotreceipts signer <name>',
+    ];
   }
   const count = signers.length === 1 ? '1 signer' : `${signers.length} signers`;
   const everyCommit = approvalBranches.length === 0 ? '' : `, and so does every commit into ${approvalBranches.join(', ')}`;
@@ -153,6 +164,13 @@ function recordLines(inspection: Inspection): string[] {
         'another clone gets them with "gotreceipts fetch", and "gotreceipts audit" reads them there',
       ]
     : ['STAY IN THIS CLONE: another clone, and CI, cannot see them', 'they are sent only when someone runs "gotreceipts send"'];
+}
+
+function imageLines(image: NonNullable<Inspection['image']>): string[] {
+  const where = `the checks run in the image that ${image.file} builds`;
+  return image.docker.ok
+    ? [`OK: Docker answers (server ${image.docker.docker.version})`, where]
+    : ['NOT READY: the gate cannot run on this machine until Docker answers', image.docker.problem, where];
 }
 
 function hookLines(finding: HookFinding): string[] {
@@ -228,6 +246,7 @@ function rowsOf(inspection: Inspection): Row[] {
     ['policy file', policyLines(inspection)],
     ['approval', approvalLines(inspection)],
     ['records', recordLines(inspection)],
+    ...(inspection.image === undefined ? [] : [['docker', imageLines(inspection.image)] as Row]),
     [PART.gitHook, hookLines(inspection.prePush)],
     [PART.agentHook, agentLines(inspection.claudeCode)],
     [PART.skill, skillLines(inspection.skill)],
@@ -239,10 +258,11 @@ function rowsOf(inspection: Inspection): Row[] {
 /** One point of a list: its first line, and any lines that go on from it. */
 type Point = readonly string[];
 
-/** "the policy file" or "the policy file and 2 more that the policy lists". */
+/** "the policy file" or "the policy file and 2 more that the policy lists". With an image, the files that build it are named too. */
 function protectedSummary(inspection: Inspection): string {
   const listed = inspection.protectedListed;
-  return listed === 0 ? 'the policy file' : `the policy file and ${listed} more that the policy lists`;
+  const always = inspection.image === undefined ? 'the policy file' : `the policy file, ${inspection.image.file} and its ignore files`;
+  return listed === 0 ? always : `${always} and ${listed} more that the policy lists`;
 }
 
 /** What this clone stops. Every point follows from a hook that is in place. */

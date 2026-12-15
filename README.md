@@ -8,11 +8,13 @@ An agent will happily tell you "all tests pass". GotReceipts asks for the receip
 
 ## Status
 
-Version 0.4, "the stacks". Version 0.1 made the receipt. Version 0.2 asked for it at the door. Version 0.3 locked the gate itself. This version makes the first step short:
+Version 0.5, "the container". Version 0.1 made the receipt. Version 0.2 asked for it at the door. Version 0.3 locked the gate itself. Version 0.4 wrote the first policy file for three kinds of projects. This version says where the checks run, and fills what was still missing on the developer's machine:
 
-- **`gotreceipts init` writes the first policy file.** It looks at the project, says what kind it is, and writes a ready-made policy for it. When it cannot tell, it does not guess.
-- **Three stacks.** A stack is a ready-made policy for one kind of project: pnpm with Turborepo, Python, and Unity. Each one ran on a real sample project before it was shipped, and each has a page that says what its checks prove, and what they do not.
-- **A reader for test result files.** `gotreceipts results` counts the tests in a result file by itself, and fails when none ran.
+- **The checks can run in a Docker image.** One section in the policy, and the gate builds the image from the exact commit, runs every check in a new container of it, and writes into the record which image that was. See [The checks in a Docker image](#the-checks-in-a-docker-image).
+- **The Unity stack, second round.** A first check asks Unity's own tool whether the project is sound, such as an asset without its `.meta` file. And the page says how the gate runs while the Editor stays open.
+- **A wrong pass of 0.4.0, fixed.** `gotreceipts results` gave a pass to a Unity run in which every test passed and the clean-up after them threw an error. It now counts a group of tests that failed by itself as a failure, and it never answers "pass" when the result file itself says the run failed.
+- **The lock, easier to close.** `gotreceipts signer <name>` makes the approval key and lists it in the policy. `gotreceipts approve --pr` waits for a run on GitHub that is still going, and starts it again by itself.
+- **The audit knows a new branch.** A branch that is made at a commit of `main` holds nothing new, and no longer turns the audit red.
 
 About this repo:
 
@@ -42,7 +44,9 @@ gotreceipts gate
 
 `init` does not guess. When no stack recognises the project, or more than one does, it writes nothing, lists the stacks, and asks for one by name: `gotreceipts init --stack <name>`. A policy file that is already there is never overwritten.
 
-The policy it writes lists no signer. Until a key is added to it, nothing asks for a signature. [The lock](#the-lock) says how to close it.
+A project with a `Dockerfile` can have its checks run inside its own image: `gotreceipts init --docker`. See [The checks in a Docker image](#the-checks-in-a-docker-image).
+
+The policy it writes lists no signer. Until a key is added to it, nothing asks for a signature. `gotreceipts signer <name>` adds one, and [The lock](#the-lock) says what that closes.
 
 ## The stacks
 
@@ -52,7 +56,7 @@ A stack is a folder in [`stacks/`](stacks): a policy, the files a project is rec
 |---|---|---|---|
 | [`pnpm-turbo`](stacks/pnpm-turbo/README.md) | Web projects with pnpm and Turborepo | `pnpm-lock.yaml` and `turbo.json` | `lint`, `types`, `tests`, `build` |
 | [`python`](stacks/python/README.md) | Python projects with ruff, pytest and pip-audit | `pyproject.toml` | `lint`, `tests`, `audit` |
-| [`unity`](stacks/unity/README.md) | Unity projects, tested through the Unity command line tool | `ProjectSettings/ProjectVersion.txt` | `edit-mode-tests`, `play-mode-tests` |
+| [`unity`](stacks/unity/README.md) | Unity projects, tested through the Unity command line tool | `ProjectSettings/ProjectVersion.txt` | `project-sound`, `edit-mode-tests`, `play-mode-tests` |
 | [`generic`](stacks/generic/README.md) | Any other project | Nothing. Ask for it: `--stack generic` | Empty slots for your own commands |
 
 `gotreceipts init --list` shows the same list.
@@ -64,15 +68,17 @@ A stack is a folder in [`stacks/`](stacks): a policy, the files a project is rec
 | Turborepo | The result came from its cache, or no package has the task | A forced run, `0 cached`, and at least one successful task |
 | pytest | Every test was skipped | At least one passed test |
 | Unity | The project has no test at all. Its result file even says "Passed" | `gotreceipts results` counts the tests itself: at least one ran, none failed |
+| Unity | Every test passed, and the clean-up that runs after them threw an error. The run has failed, and each test still says "Passed" | `gotreceipts results` counts a group of tests that failed by itself as a failure, and names it |
 
 **The limits, in one line each.** The page of each stack has the rest.
 
 - `pnpm-turbo` counts tasks, not tests. What a task runs is the script in `package.json`, so those files are protected.
 - `python` asks the internet in its last check, the audit. It does not check types.
 - `unity` needs a machine that has Unity, and a machine of GitHub has none. So its records travel, and CI asks for the record instead of running the tests again.
+- `unity` cannot run its tests in a folder that is open in an Editor: Unity does not open one project twice. The run fails within seconds, and it is never a pass by mistake. To keep the Editor open, the gate gets a second folder of the same repository. The page says how, in two commands, and what that costs.
 - `generic` checks nothing until its slots are filled.
 
-**Each stack ran before it was shipped.** [`examples/`](examples) holds one small project for each. A script copies it out of this repository, lets `init` write its policy, and runs the gate on it. CI does that for pnpm and Python on Linux and Windows, on every push. The Unity sample is tried on a machine that has Unity, and CI tests its policy on result files that real runs of Unity wrote.
+**Each stack ran before it was shipped.** [`examples/`](examples) holds one small project for each. A script copies it out of this repository, lets `init` write its policy, and runs the gate on it. CI does that for pnpm and Python on Linux and Windows, on every push. The Unity sample is tried on a machine that has Unity, and CI tests its policy on result files that real runs of Unity wrote. One more sample, `python-docker`, runs the Python checks inside a Docker image, and CI tries it on Linux.
 
 ## The three doors
 
@@ -99,12 +105,13 @@ The doors stand in one clone. With records on the remote, two more places can as
 | `gotreceipts verify` | Says whether a commit has what a branch asks for: a record that is good enough, and an approval where one is needed. Runs nothing |
 | `gotreceipts merge` | Merges a pull request on GitHub, only when its commit has what the target branch asks for, and only that commit |
 | `gotreceipts approve` | Signs an approval: exactly this commit may enter exactly this branch. For a person, in their own terminal |
+| `gotreceipts signer` | Makes an approval key when there is none, and lists its public half in the policy file. For a person, in their own terminal |
 | `gotreceipts send` | Sends the records and approvals of a commit to the remote. `gotreceipts fetch` gets them |
 | `gotreceipts audit` | Looks back at what last entered a branch, and says whether it had what the policy asked for. Meant for CI |
 | `gotreceipts install` | Puts the hooks and the skill into this clone. `gotreceipts uninstall` takes them out again |
 | `gotreceipts doctor` | Reports what is enforced in this clone, and what is not. Changes nothing |
 | `gotreceipts policy` | Checks the policy file and shows what the gate will do |
-| `gotreceipts results` | Reads a test result file (NUnit or JUnit), counts the tests by itself, and fails when a test failed or none ran. Made for use inside a check |
+| `gotreceipts results` | Reads a test result file (NUnit or JUnit), counts the tests by itself, and fails when a test failed, when a group of tests failed by itself, or when none ran. Made for use inside a check |
 | `gotreceipts words` | Fails if a file, a file path or a commit message contains a word from your private list |
 
 Every command answers with one of three exit codes: `0` pass, `1` refused, `2` could not run. "Could not run" is never treated as a pass.
@@ -226,6 +233,7 @@ The policy lists the files that make up the gate.
 
 - A folder covers everything in it.
 - The policy file itself is always protected, listed or not.
+- When the checks run in a Docker image, the `Dockerfile` and its ignore files are always protected too. See [The checks in a Docker image](#the-checks-in-a-docker-image).
 - A commit that would change a protected file on its target branch needs a signed approval, on every branch that has a level.
 
 ```
@@ -285,15 +293,32 @@ VERDICT: APPROVED (commit de6cd41 into "main", by owner)
 - An approval counts for one commit and one branch, and for 24 hours unless the policy says otherwise. A new commit needs a new one.
 - The signers that count are the ones the policy on the target branch lists. A commit cannot add its own key and then sign for itself.
 
-To make a key, once:
+To make a key and list it, once:
 
 ```
-ssh-keygen -t ed25519 -C gotreceipts -f <your home folder>/.ssh/gotreceipts_approval
+$ gotreceipts signer owner
+gotreceipts signer: "owner"
+  there is no key at C:\Users\you\.ssh\gotreceipts_approval yet. ssh-keygen makes one now, and asks you for a passphrase, twice
+  Give it one. A key without a passphrase can be used by anything that runs on this machine, and that includes a coding agent
+  This tool does not see what you type
+
+(ssh-keygen asks for the passphrase here, twice, and makes the key)
+
+  key: C:\Users\you\.ssh\gotreceipts_approval (made now)
+  public half: ssh-ed25519 AAAA…
+  written into gotreceipts.json, under approval.signers. Nothing else in the file changed
+VERDICT: LISTED (signer "owner", in gotreceipts.json)
+It counts once this change is on the branch a commit wants to enter: every door reads the policy from the target branch.
+It is the first signer. Nothing asks for a signature yet, so this change gets in like any other: commit it, run the gate, push.
+From then on, a change to a protected file needs a signature: gotreceipts approve
 ```
 
-- Give it a passphrase. A key without one can be used by anything that runs on your machine, and that includes the agent.
-- Write the home folder out in full, for example `C:\Users\you\.ssh\gotreceipts_approval`. `~` is not understood everywhere: PowerShell on Windows hands it to `ssh-keygen` as it is. `gotreceipts approve --help` shows the command with the right path for your machine.
-- The policy takes the first two words of the `.pub` file: the type and the key.
+- `ssh-keygen` makes the key and asks for the passphrase. The tool never sees it.
+- A key file that is there already is used as it is, and never written again. When it opens without a passphrase, the command says so, and names the command that gives it one.
+- A key is made only at a terminal. With nobody to ask, `ssh-keygen` makes a key that has no passphrase, and says nothing about it. So without a terminal the command makes none: that is "could not run".
+- It changes one file, `gotreceipts.json`, and commits nothing. The signer counts once that change is on the branch a commit wants to enter. The first signer gets in like any other change. Every later one needs the approval of a signer who is listed already, because the policy file is protected.
+
+By hand it is two steps: `ssh-keygen -t ed25519 -C gotreceipts -f <your home folder>/.ssh/gotreceipts_approval`, with the home folder written out in full, and then the first two words of the `.pub` file into the policy, as shown above.
 
 ### Records that travel
 
@@ -316,7 +341,7 @@ gotreceipts verify <head commit> --for <target branch>
 
 Make that job part of a check your branch rules require. Then the merge button on GitHub waits for the record, and for the signature where one is asked. The workflow of this repo is [`pull-request.yml`](.github/workflows/pull-request.yml).
 
-A pull request that needs a signature fails that job until it is signed. `gotreceipts approve --pr <number>` sends the approval, and then asks GitHub to start the failed runs of that commit again. A run that is still going cannot be started again. The command says so, and names the way by hand.
+A pull request that needs a signature fails that job until it is signed. `gotreceipts approve --pr <number>` sends the approval, and then asks GitHub to start the failed runs of that commit again. GitHub does not start a run again while it is still going, so the command waits for such a run to end (for 30 minutes at most, or as long as `--wait <minutes>` says) and starts it again when it ended as failed. The approval is signed and sent before the waiting starts: Ctrl+C stops the waiting, and nothing else.
 
 **After a merge: the audit.**
 
@@ -334,6 +359,8 @@ VERDICT: PASS (the entry into "version/0.3" had what the policy asked for)
 That is the first audit that ran in this repo's CI, on the merge of the pull request that was refused above. In between, the maintainer signed.
 
 The audit judges one move of a branch, by the policy the branch held before the move. The newest commit must have come in through the merge door or the push door: with a record that was made before the merge, and with an approval where one was needed. It stops nothing. A merge that went around the tool turns the run red. The workflow of this repo is [`audit.yml`](.github/workflows/audit.yml).
+
+A new branch often starts at a commit that entered another branch before: a version branch that is made at the newest commit of `main`. Nothing new entered then. When another branch of the remote once pointed to that commit and asks for at least as much, the audit judges the commit as the entry into that branch it was, and passes it only when that entry had its record and its approval.
 
 ## The policy file
 
@@ -376,6 +403,69 @@ One file, `gotreceipts.json`, at the top of the repository. It says which checks
 - A check can say what its output must show: a line that must appear, and a count that must reach a minimum. Exit code `0` alone is not trusted.
 - A setting the tool does not know is an error. It is never skipped in silence.
 - `protected`, `approval` and `travel` can be left out. Without a signer, nothing asks for a signature. The policy is still read from the target branch.
+- One more section, `docker`, makes the checks run inside the Docker image of the project. See [The checks in a Docker image](#the-checks-in-a-docker-image).
+
+## The checks in a Docker image
+
+A check is a command, and without anything else the gate runs it on the machine as the machine is. A machine holds things the commit does not say: a package that was installed by hand, the build output of yesterday. A project that has a `Dockerfile` can close that gap. One section in the policy says that its checks run inside its Docker image:
+
+```json
+"docker": { "file": "Dockerfile" }
+```
+
+`gotreceipts init --docker` writes the policy of the stack with this section in it. The stack says which checks run. The section says where.
+
+**What the gate then does, on every run:**
+
+| # | The gate | Why |
+|---|---|---|
+| 1 | Builds the image from the files of the commit under test, and from nothing else. Git makes an archive of the commit, and the gate hands it to `docker build` itself | The folder can hold what the commit does not. And a build whose exit code goes through a pipe can fail and still look like a success |
+| 2 | Names the image after the commit, and writes the commit id into it as a label | An image can always be asked which commit it is |
+| 3 | Runs every check in a new container of that image, which is removed when the check ends | No check sees what another one left behind |
+| 4 | Asks Docker, before every check, which commit the image carries. Another commit, or no image: the check fails | Tests that pass in an image that is older than the code prove nothing |
+| 5 | Writes into the record which image the checks ran in | The receipt says what was tested, and where |
+| 6 | Removes the image when the run is over | Docker keeps the layers, so the next build takes seconds |
+
+```
+$ gotreceipts gate
+...
+[image] docker build, from the files of commit 89a75f3 and nothing else (Dockerfile)
+[image] PASS (built, 5.3 s)
+Image: sha256:cc227dc0… (it carries commit 89a75f3)
+
+[1/3] lint (in the image): python -m ruff check .
+[1/3] lint: PASS (exit code 0, 1.5 s)
+...
+VERDICT: PASS (level G1, commit 89a75f3)
+```
+
+**Three rules that come with it:**
+
+- **A check stays a check.** Do not make a check a `RUN` step of the Dockerfile, least of all one that asks the internet for known security problems. Docker runs a step once and then keeps its result. A check of the policy runs every time.
+- **The Dockerfile is a protected file**, listed or not, like the policy file. So are `.dockerignore` and `<Dockerfile>.dockerignore`. They decide what the checks run in.
+- **A check can stay on the machine.** `"where": "machine"` on a check runs it the old way, for a check that cannot run in a container.
+
+```json
+{ "name": "open-the-app", "run": "npm run check:desktop", "where": "machine" }
+```
+
+**What to know before the first run:**
+
+- A tool that a check starts has to be in the image. The machine's own tools are not used.
+- The working folder of a check is the one the Dockerfile sets (`WORKDIR`), and the files of the project are where the Dockerfile copies them.
+- The command line of a check is read by the shell inside the container (`sh -c`), on Windows too. No shell of the machine reads it first.
+- Docker has to be running. `gotreceipts doctor` says whether it answers. When it does not, the gate cannot run: that is exit code `2`, never a pass.
+- The build has its own time limit, 30 minutes unless the policy says otherwise: `"docker": { "file": "Dockerfile", "buildTimeoutMinutes": 10 }`. At the limit the build is stopped, and the gate fails.
+- The whole commit is handed to Docker. Docker reads no `.dockerignore` for an archive, so the image gets every file of the commit that the Dockerfile copies.
+
+**The limits.**
+
+- Tried with Docker Desktop on Windows (Linux containers) and with Docker on Linux. Not tried on macOS, and not with other container tools.
+- GitHub's Windows machines cannot run Linux containers. A project whose checks run in a Linux image is gated on Linux in CI.
+- The image is built from the commit, and the base image is whatever the Dockerfile names. Name an exact version there. A base image that moves is outside what the gate can see.
+- A check in a container cannot leave a file in the folder. A check that writes a result file for a later check has to write and read it in one command, or run on the machine.
+
+[`examples/python-docker`](examples/python-docker/README.md) is a small project that runs this way. CI tries it on Linux on every push.
 
 ## What the gate will not accept
 
@@ -441,7 +531,7 @@ The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the 
 
 ## Install
 
-It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`). Approvals need `ssh-keygen`, which comes with OpenSSH.
+It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`). Approvals need `ssh-keygen`, which comes with OpenSSH. Checks that run in a Docker image need Docker.
 
 ```
 npm install -g gotreceipts
@@ -470,7 +560,7 @@ node dist/cli.js --help
 
 ## What comes next
 
-- **0.5, Docker.** Checks that run inside an image that is built from the exact commit.
+- **1.0, the release.** A second public repository in which anyone can watch the gate refuse a commit. A check on GitHub that a pull request cannot edit, with a ready-made CI file that `init` can write. And a set of tests that use the tool only the way a user does, for every command.
 
 ## How this is built
 

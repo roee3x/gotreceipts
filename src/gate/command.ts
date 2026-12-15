@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 
+import { buildImage, DOCKER_COMMAND_VARIABLE, findDocker, imageName, removeImage, type DockerTool } from '../docker/image.ts';
 import { approvalOf, rulesFor } from '../door/judge.ts';
 import { approvalLines, policyWords } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
@@ -13,7 +14,7 @@ import { checksForLevel, type Check } from '../policy/policy.ts';
 import { scrubPaths, type GateRecord } from '../record/record.ts';
 import { recordLabel, writeRecord } from '../record/store.ts';
 import { readVersion } from '../version.ts';
-import { runChecks, type CheckResult } from './run-checks.ts';
+import { runChecks, type CheckResult, type Image } from './run-checks.ts';
 
 export const GATE_USAGE = [
   'Usage: gotreceipts gate [options]',
@@ -84,6 +85,8 @@ interface Run {
   readonly policyId: string;
   readonly startedAt: string;
   readonly finishedAt: string;
+  /** The image the checks ran in, when they ran in one. */
+  readonly image: { readonly id: string; readonly file: string } | undefined;
 }
 
 /**
@@ -110,6 +113,20 @@ function recordOf(run: Run, results: readonly CheckResult[], outcome: Outcome): 
       reason: scrubPaths(result.reason, paths),
     })),
     platform: { os: process.platform, arch: process.arch, node: process.version },
+    ...(run.image === undefined ? {} : { image: run.image }),
+  };
+}
+
+/** The result of a check that never started, because there was no image to start it in. */
+function withoutImage(check: Check): CheckResult {
+  return {
+    name: check.name,
+    command: check.run,
+    status: 'skipped',
+    exitCode: null,
+    timedOut: false,
+    durationMs: 0,
+    reason: 'the image could not be built',
   };
 }
 
@@ -163,28 +180,93 @@ export async function gateCommand(args: readonly string[], io: Io): Promise<Exit
   io.out(`Policy id: ${id}`);
   io.out(`${checks.length} checks to run: ${checks.map((check) => check.name).join(', ')}`);
 
+  // 6. Docker, when a check of this level runs in the image. A check that belongs in the image
+  //    is never run on the machine instead: without Docker, the gate cannot run.
+  const { docker } = policy;
+  let tool: DockerTool | undefined;
+  if (docker !== undefined && checks.some((check) => check.where !== 'machine')) {
+    const found = findDocker();
+    if (!found.ok) return cannotRun(`${found.problem} The policy runs its checks in a Docker image, so the gate needs Docker`);
+    tool = found.docker;
+    if (tool.replaced) io.out(`Docker is started as another command than "docker", because ${DOCKER_COMMAND_VARIABLE} is set.`);
+  }
+
+  // 7. The image. It is built from the files of the commit, by this command itself, and the
+  //    exit code of the build is read directly.
   const startedAt = new Date().toISOString();
-  const results = await runChecks(checks, root, {
-    onStart: (check, position, total) => {
-      io.out('');
-      io.out(`[${position}/${total}] ${check.name}: ${check.run}`);
-    },
-    onOutput: (chunk) => {
+  let image: Image | undefined;
+  let notBuilt: string | undefined;
+  if (docker !== undefined && tool !== undefined) {
+    io.out('');
+    io.out(`[image] docker build, from the files of commit ${shortCommit} and nothing else (${docker.file})`);
+    const built = await buildImage(tool, root, commit, docker, (chunk) => {
       process.stdout.write(chunk);
-    },
-    onResult: (result, position, total) => {
-      io.out(resultLine(result, position, total));
-    },
-  });
+    });
+    if (built.ok) {
+      image = { docker: tool, id: built.id, commit };
+      io.out(`[image] PASS (built, ${seconds(built.durationMs)})`);
+      io.out(`Image: ${built.id} (it carries commit ${shortCommit})`);
+    } else {
+      notBuilt = built.reason;
+      io.out(`[image] FAIL (${built.reason}, ${seconds(built.durationMs)})`);
+      // A build that was stopped at its time limit can still have left an image under the
+      // name. It is asked for by name, and "there is none" is the usual answer.
+      removeImage(tool, imageName(commit));
+    }
+  }
+
+  // 8. The checks. Without an image to run them in, each one is reported as skipped.
+  let results: CheckResult[];
+  if (notBuilt === undefined) {
+    results = await runChecks(
+      checks,
+      root,
+      {
+        onStart: (check, position, total) => {
+          io.out('');
+          io.out(`[${position}/${total}] ${check.name}${image !== undefined && check.where !== 'machine' ? ' (in the image)' : ''}: ${check.run}`);
+        },
+        onOutput: (chunk) => {
+          process.stdout.write(chunk);
+        },
+        onResult: (result, position, total) => {
+          io.out(resultLine(result, position, total));
+        },
+      },
+      image,
+    );
+  } else {
+    results = checks.map(withoutImage);
+    for (const [index, result] of results.entries()) io.out(resultLine(result, index + 1, results.length));
+  }
   const finishedAt = new Date().toISOString();
 
-  // 6. The checks must not have changed what they checked.
+  // The image was for this run. It does not stay on the machine.
+  if (image !== undefined && !removeImage(image.docker, image.id)) {
+    io.out(`The image ${imageName(commit)} could not be removed. To remove it: docker image rm ${imageName(commit)}`);
+  }
+
+  // 9. The checks must not have changed what they checked.
   const after = uncommittedChanges(root);
   const changedDuringRun = headCommit(root) !== commit || after === undefined || after.length > 0;
-  const outcome = outcomeOf(checks, results, changedDuringRun);
+  const outcome: Outcome = notBuilt === undefined ? outcomeOf(checks, results, changedDuringRun) : { passed: false, reason: notBuilt };
 
-  // 7. The receipt. It is written for a failed run too: a failure is also something that happened.
-  const record = recordOf({ root, commit, tree, branch: checkedOut, level, policyId: id, startedAt, finishedAt }, results, outcome);
+  // 10. The receipt. It is written for a failed run too: a failure is also something that happened.
+  const record = recordOf(
+    {
+      root,
+      commit,
+      tree,
+      branch: checkedOut,
+      level,
+      policyId: id,
+      startedAt,
+      finishedAt,
+      image: image === undefined || docker === undefined ? undefined : { id: image.id, file: docker.file },
+    },
+    results,
+    outcome,
+  );
   const written = writeRecord(root, record);
 
   io.out('');

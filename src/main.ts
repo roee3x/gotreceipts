@@ -8,6 +8,7 @@ import { doctorCommand, installCommand, uninstallCommand } from './install/comma
 import { mergeCommand } from './merge/command.ts';
 import { policyCommand } from './policy/command.ts';
 import { resultsCommand } from './results/command.ts';
+import { signerCommand } from './signer/command.ts';
 import { fetchCommand, sendCommand } from './travel/command.ts';
 import { readVersion } from './version.ts';
 import { verifyCommand } from './verify/command.ts';
@@ -44,6 +45,7 @@ const COMMANDS: readonly Command[] = [
   { name: 'policy', summary: 'Check gotreceipts.json and show what the gate will do', run: policyCommand },
   { name: 'results', summary: 'Read a test result file, and fail when a test failed or none ran', run: resultsCommand },
   { name: 'send', summary: 'Send the records and approvals of a commit to the remote', run: sendCommand },
+  { name: 'signer', summary: 'Make an approval key, and list its public half in the policy. For a person, not an agent', run: signerCommand },
   { name: 'uninstall', summary: 'Remove the hooks again', run: uninstallCommand },
   { name: 'verify', summary: 'Say whether a commit has a record that satisfies a gate level', run: verifyCommand },
   { name: 'words', summary: 'Fail if a file, a file path or a commit message contains a private word', run: wordsCommand },

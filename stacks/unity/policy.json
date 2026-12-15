@@ -5,6 +5,12 @@
       "name": "G0",
       "checks": [
         {
+          "name": "project-sound",
+          "run": "unity projects verify . --strict --format human",
+          "timeoutMinutes": 5,
+          "expect": { "count": { "pattern": "Verification passed\\. No issues found \\(files scanned: (\\d+)\\)", "atLeast": 1 } }
+        },
+        {
           "name": "edit-mode-tests",
           "run": "gotreceipts results --forget TestResults/edit-mode.xml && unity test . --mode EditMode --output TestResults/edit-mode.xml && gotreceipts results TestResults/edit-mode.xml",
           "timeoutMinutes": 30,

@@ -30,6 +30,11 @@ export interface GateRecord {
   readonly finishedAt: string;
   readonly checks: readonly CheckResult[];
   readonly platform: { readonly os: string; readonly arch: string; readonly node: string };
+  /**
+   * The Docker image the checks ran in: what Docker calls it, and the file that built it.
+   * Left out when every check ran on the machine itself.
+   */
+  readonly image?: { readonly id: string; readonly file: string };
 }
 
 export type RecordParse =
@@ -71,15 +76,25 @@ function isCheckResult(value: unknown): value is CheckResult {
     (value['exitCode'] === null || typeof value['exitCode'] === 'number') &&
     typeof value['timedOut'] === 'boolean' &&
     typeof value['durationMs'] === 'number' &&
-    typeof value['reason'] === 'string'
+    typeof value['reason'] === 'string' &&
+    // Where it ran is only written for a check that ran in the image.
+    (value['where'] === undefined || value['where'] === 'image')
   );
+}
+
+/** What Docker calls an image: "sha256:" and 64 hex digits. */
+const IMAGE_ID = /^sha256:[0-9a-f]{64}$/;
+
+function isImage(value: unknown): value is NonNullable<GateRecord['image']> {
+  return isObject(value) && typeof value['id'] === 'string' && IMAGE_ID.test(value['id']) && typeof value['file'] === 'string' && value['file'] !== '';
 }
 
 /**
  * Reads a record back from its file text.
  *
  * Strict, like the policy reader. A record with a missing or malformed field is not a record.
- * It also has to agree with itself: "pass" is only accepted when every check in it passed.
+ * It also has to agree with itself: "pass" is only accepted when every check in it passed, and
+ * a check can only have run in an image that the record names.
  */
 export function parseRecord(text: string): RecordParse {
   let raw: unknown;
@@ -115,6 +130,10 @@ export function parseRecord(text: string): RecordParse {
     typeof platform['node'] !== 'string'
   ) {
     return bad('platform');
+  }
+  if (raw['image'] !== undefined && !isImage(raw['image'])) return bad('image');
+  if (raw['image'] === undefined && checks.some((check) => check.where === 'image')) {
+    return { ok: false, error: 'a check in it says that it ran in an image, and it names no image' };
   }
 
   if (raw['result'] === 'pass') {

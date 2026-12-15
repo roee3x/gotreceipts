@@ -5,13 +5,16 @@
 // without a valid record, GitHub is never asked to merge.
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { startChecksAgain } from '../src/approval/github-checks.ts';
 import {
   addRemote,
+  cliPath,
   cloneOf,
   commitAt,
   gitIn,
@@ -573,8 +576,8 @@ function runRequests(s: Scene): string[][] {
   return s.requests().filter((request) => request[0] === 'run');
 }
 
-function approveByNumber(s: Scene, owner: TestKey): ReturnType<typeof runCli> {
-  return runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n');
+function approveByNumber(s: Scene, owner: TestKey, ...more: string[]): ReturnType<typeof runCli> {
+  return runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file, ...more], s.env, 'approve\n');
 }
 
 /** How a run is started again by hand, as the tool says it. */
@@ -660,20 +663,68 @@ test('of several runs of one kind, only the newest counts: an older failed run i
   assert.deepEqual(reruns(), [['run', 'rerun', '505', '--failed']]);
 });
 
-test('a run of the checks that is still going is left alone, and "approve --pr" says what to do if it fails', (t) => {
+// --- a run that is still going when the approval is sent ---
+//
+// GitHub does not start a run again before it is over. So "approve --pr" waits for it, and
+// starts it again when it ends as failed. The tests wait for a second or so: the stand-in
+// ends the run at the second request.
+
+/** The line that says a run is still going, with what comes under it when the command waits. */
+function stillGoing(minutes: string): string {
+  return (
+    '\n  on GitHub: 1 run of the checks of this commit is still going, and cannot be started again before it ends\n' +
+    `      Waiting for it to end, for ${minutes} at most. The approval is signed and sent: Ctrl+C stops the waiting, and nothing else\n`
+  );
+}
+
+/** A run that is going now, and over at the second time GitHub is asked. */
+function endingRun(databaseId: number, endsAs: string): Record<string, unknown> {
+  return { ...checksRun(databaseId, 'in_progress', ''), listsUntilItEnds: 2, endsAs };
+}
+
+test('"approve --pr" waits for a run that is still going, and starts it again when it ends as failed', (t) => {
   const owner = testKey(t);
   const s = scene(t, 'main', true, travelPolicy(owner));
   assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
   s.change((state) => {
-    state['runs'] = [checksRun(501, 'in_progress', '')];
+    state['runs'] = [endingRun(501, 'failure')];
   });
 
-  const approved = approveByNumber(s, owner);
+  const approved = approveByNumber(s, owner, '--wait', '0.02');
   assert.equal(approved.status, 0, approved.stdout + approved.stderr);
   assert.ok(
     approved.stdout.includes(
-      `\n  on GitHub: 1 run of the checks of this commit is still going, and cannot be started again before it ends\n      If it then fails for the lack of this approval: ${BY_HAND}\n`,
+      `${stillGoing('0.02 minutes')}  on GitHub: the run ended\n  on GitHub: 1 failed run of the checks of this commit was started again\n`,
     ),
+    approved.stdout,
+  );
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`);
+
+  // It asked twice, and then started the run again. By then the remote held the approval.
+  assert.deepEqual(
+    runRequests(s).map((request) => request.slice(0, 3)),
+    [
+      ['run', 'list', '--commit'],
+      ['run', 'list', '--commit'],
+      ['run', 'rerun', '501'],
+    ],
+  );
+  const held = (s.state()['runs'] as { remoteHeldThen: string[] }[])[0]?.remoteHeldThen ?? [];
+  assert.ok(held.some((path) => path.startsWith('approvals/')), held.join('\n'));
+});
+
+test('a run that ends without failing during the wait is not started again', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [endingRun(501, 'success')];
+  });
+
+  const approved = approveByNumber(s, owner, '--wait', '0.02');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(
+    approved.stdout.includes(`${stillGoing('0.02 minutes')}  on GitHub: the run ended, and did not fail. Nothing was started again\n`),
     approved.stdout,
   );
   assert.deepEqual(
@@ -681,6 +732,168 @@ test('a run of the checks that is still going is left alone, and "approve --pr" 
     [],
   );
 });
+
+test('a failed run is started again at once, and a run that is still going is waited for', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'completed', 'failure'), { ...endingRun(502, 'failure'), ...FOR_PUSH }];
+  });
+
+  const approved = approveByNumber(s, owner, '--wait', '0.02');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(
+    approved.stdout.includes(
+      `\n  on GitHub: 1 failed run of the checks of this commit was started again${stillGoing('0.02 minutes')}  on GitHub: the run ended\n  on GitHub: 1 failed run of the checks of this commit was started again\n`,
+    ),
+    approved.stdout,
+  );
+  // The run that was started again first is going now. It is not waited for, and not started twice.
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [
+      ['run', 'rerun', '501', '--failed'],
+      ['run', 'rerun', '502', '--failed'],
+    ],
+  );
+});
+
+test('the waiting has a limit: a run that is still going then is left alone, and the approval stands', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'in_progress', '')];
+  });
+
+  const approved = approveByNumber(s, owner, '--wait', '0.01');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(
+    approved.stdout.includes(
+      `${stillGoing('0.01 minutes')}  on GitHub: after 0.01 minutes, 1 run of the checks of this commit is still going. The waiting ends here\n      If it then fails for the lack of this approval: ${BY_HAND}\n`,
+    ),
+    approved.stdout,
+  );
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`);
+  assert.deepEqual(
+    runRequests(s).filter((request) => request[1] === 'rerun'),
+    [],
+  );
+});
+
+test('with "--wait 0", a run of the checks that is still going is left alone, and "approve --pr" says what to do if it fails', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'in_progress', '')];
+  });
+
+  const approved = approveByNumber(s, owner, '--wait', '0');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  assert.ok(
+    approved.stdout.includes(
+      `\n  on GitHub: 1 run of the checks of this commit is still going, and cannot be started again before it ends\n      If it then fails for the lack of this approval: ${BY_HAND}\n`,
+    ),
+    approved.stdout,
+  );
+  assert.doesNotMatch(approved.stdout, /Waiting/);
+  // GitHub was asked once, and no second time.
+  assert.equal(runRequests(s).length, 1);
+});
+
+test('"--wait" takes a number of minutes, and belongs to "--pr": anything else is turned down before a word is asked for', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+
+  for (const wait of ['--wait=soon', '--wait=-1', '--wait=']) {
+    const result = approveByNumber(s, owner, wait);
+    assert.equal(result.status, 2, `${wait}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /CANNOT RUN: --wait takes a number of minutes, 0 or more\. 0 means: do not wait/, wait);
+    assert.doesNotMatch(result.stdout, /Type "approve"/, wait);
+  }
+
+  const withoutNumber = runCli(s.repo, ['approve', '--for', 'main', '--key', owner.file, '--wait', '5'], s.env, 'approve\n');
+  assert.equal(withoutNumber.status, 2, withoutNumber.stdout + withoutNumber.stderr);
+  assert.match(withoutNumber.stderr, /CANNOT RUN: --wait belongs to --pr: it is about the runs of the checks of a pull request on GitHub/);
+});
+
+test('Ctrl+C is caught before the waiting is announced, and no longer once the waiting is over', async (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, travelPolicy(owner));
+  s.change((state) => {
+    state['runs'] = [checksRun(501, 'in_progress', '')];
+  });
+
+  // This part of the tool is asked in the test's own process, so that the moment of each line
+  // can be looked at: who catches Ctrl+C at the time the line is said. For that, this process
+  // talks to the stand-in for "gh" too, for as long as the call lasts.
+  const caughtBefore = process.listenerCount('SIGINT');
+  const said: { line: string; caught: number }[] = [];
+  const kept = Object.fromEntries(Object.keys(s.env).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, s.env);
+  try {
+    await startChecksAgain({
+      root: s.repo,
+      commit: s.head,
+      waitMinutes: 0.01,
+      say: (line) => said.push({ line, caught: process.listenerCount('SIGINT') }),
+    });
+  } finally {
+    for (const [name, value] of Object.entries(kept)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+
+  // The line tells the person that Ctrl+C stops the waiting. At that moment it has to be true:
+  // a Ctrl+C that came between the line and the catching would end the command on the spot.
+  const announced = said.find((each) => each.line.includes('Waiting for it to end'));
+  assert.ok(announced !== undefined, said.map((each) => each.line).join('\n'));
+  assert.equal(announced.caught, caughtBefore + 1, 'the waiting was announced before Ctrl+C was caught');
+  assert.equal(process.listenerCount('SIGINT'), caughtBefore);
+});
+
+test(
+  'Ctrl+C during the waiting stops the waiting and nothing else: the approval stands, and the command ends as a pass',
+  // On Windows, one program cannot send Ctrl+C to another: "kill" ends it outright, and no
+  // word of it could be checked. There it was tried by hand, at a real console.
+  { skip: process.platform === 'win32' ? 'Ctrl+C cannot be sent to another program on Windows' : false },
+  async (t) => {
+    const owner = testKey(t);
+    const s = scene(t, 'main', true, travelPolicy(owner));
+    assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+    s.change((state) => {
+      state['runs'] = [checksRun(501, 'in_progress', '')];
+    });
+
+    const child = spawn(process.execPath, [cliPath, 'approve', '--pr', '7', '--key', owner.file, '--wait', '2'], {
+      cwd: s.repo,
+      env: { ...process.env, ...s.env },
+    });
+    let stdout = '';
+    let stopped = false;
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (!stopped && stdout.includes('Waiting for it to end')) {
+        stopped = true;
+        child.kill('SIGINT');
+      }
+    });
+    child.stdin.end('approve\n');
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+
+    assert.equal(code, 0, stdout);
+    assert.ok(
+      stdout.includes(`\n  on GitHub: the waiting was stopped\n      If the run then fails for the lack of this approval: ${BY_HAND}\n`),
+      stdout,
+    );
+    assert.equal(lastLine(stdout), `VERDICT: APPROVED (commit ${s.head.slice(0, 7)} into "main", by owner)`);
+  },
+);
 
 test('when no run of the checks failed, "approve --pr" starts nothing again, and says so', (t) => {
   const owner = testKey(t);

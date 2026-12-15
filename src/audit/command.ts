@@ -3,10 +3,11 @@ import { hoursSince, shownAge } from '../clock.ts';
 import { proofOf, rulesFor, type Rules } from '../door/judge.ts';
 import { approvalNotChecked } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
-import { isNoCommit, remoteBranch, repoRoot, resolveCommit, shortId, treeOf } from '../git.ts';
+import { branchRef, isNoCommit, isOnOwnLine, obtainCommit, remoteBranch, remoteBranches, repoRoot, resolveCommit, shortId, treeOf } from '../git.ts';
 import type { Io } from '../main.ts';
 import { readOptions } from '../options.ts';
 import { protectedLine } from '../policy/committed.ts';
+import { levelRank, tierForBranch } from '../policy/policy.ts';
 import type { GateRecord } from '../record/record.ts';
 import { fetchReceipts, pickRemote } from '../travel/remote.ts';
 import { detailOf, type Decision } from '../verify/decide.ts';
@@ -35,6 +36,13 @@ export const AUDIT_USAGE = [
   'For a push that cannot be asked, because git does not write down when a push happened. There',
   'the question is asked as of the time the audit runs. So a record that is made after the push',
   'cannot be told from one that was made before it. Run the audit right after the push, as CI does.',
+  '',
+  'A new branch often starts at a commit that entered another branch before: a version branch',
+  'that is made at the newest commit of "main". Nothing new entered then. So when the move is',
+  'the newest commit alone, and another branch of the remote once pointed to that commit and',
+  'asks for at least as much, the commit is judged as the entry into that branch it was. It',
+  'passes only when that entry had its record and its approval. Otherwise it is judged as an',
+  'entry into the branch that was named, as ever.',
   '',
   'The records and approvals are the ones the remote holds. A policy that says "travel": true',
   'has the push hook, "approve" and "merge" send them there. A record is a plain file, so a',
@@ -275,6 +283,56 @@ function judgeEntry(root: string, remote: string, branch: string, entry: Entry, 
   };
 }
 
+// --- a commit that entered another branch before ---
+
+/**
+ * For a move that is the newest commit alone: looks whether that commit entered another
+ * branch before, and if so, judges it as that entry. The report of that entry when it had what
+ * was asked, and nothing otherwise: then the commit is judged as an entry into `branch`, as ever.
+ *
+ * Why: a branch that is made at a commit of "main" starts with what entered "main" back then.
+ * Nothing new entered anywhere. Judged as an entry into the new branch, that commit would need
+ * a signature "for the new branch" that nobody was ever asked for, and the run would be red
+ * for work that went through every door.
+ *
+ * What makes it safe to judge it as the other entry:
+ *   - The other branch once pointed to the commit. A commit that only came in from the side
+ *     was never what that branch held, and does not count.
+ *   - The other branch asks for at least as much: the same level or a higher one, and an
+ *     approval of every commit when `branch` asks for that. Both are read from one policy,
+ *     the one this audit would judge by anyway.
+ *   - Nothing is taken on trust. The entry into the other branch is judged now, in full: its
+ *     record, and its signature where one was needed. Only an entry that had both counts.
+ */
+function enteredBefore(root: string, remote: string, branch: string, entry: Entry, now: number): Report | undefined {
+  if (entry.before === undefined) return undefined;
+  const rules = rulesFor(root, entry.on, { branch, commit: entry.before, shown: `"${branch}" before` });
+  if (!rules.ok || rules.source.kind === 'own' || rules.tier === undefined) return undefined;
+  const { policy, tier } = rules;
+
+  for (const other of remoteBranches(root, remote) ?? []) {
+    if (other.name === branch) continue;
+    const otherTier = tierForBranch(policy, other.name);
+    if (otherTier === undefined) continue;
+    if (levelRank(policy, otherTier.level) < levelRank(policy, tier.level)) continue;
+    if (tier.needsApproval === true && otherTier.needsApproval !== true) continue;
+
+    if (!obtainCommit(root, remote, branchRef(other.name), other.commit)) continue;
+    if (!isOnOwnLine(root, entry.on, other.commit)) continue;
+
+    const report = judgeEntry(root, remote, other.name, entry, now);
+    if (report.outcome !== 'ok') continue;
+    return {
+      ...report,
+      lines: [
+        `this commit entered "${other.name}" before. It is judged as that entry: "${other.name}" asks for at least as much as "${branch}"`,
+        ...report.lines,
+      ],
+    };
+  }
+  return undefined;
+}
+
 // --- the report ---
 
 const MARK: Readonly<Record<Outcome, string>> = { ok: 'OK', lacking: 'NOT AS ASKED', unchecked: 'NOT CHECKED' };
@@ -344,8 +402,10 @@ export async function auditCommand(args: readonly string[], io: Io): Promise<Exi
     return EXIT.PASS;
   }
 
-  // 3. Judged, and then printed.
-  const report = judgeEntry(root, remote, branch, entry, Date.now());
+  // 3. Judged, and then printed. When the move is the newest commit alone, that commit may have
+  //    entered another branch before: a new branch starts at a commit of an older one.
+  const now = Date.now();
+  const report = (since === undefined ? enteredBefore(root, remote, branch, entry, now) : undefined) ?? judgeEntry(root, remote, branch, entry, now);
   io.out(`  ${shortId(entry.on)} ${report.what}: ${MARK[report.outcome]}`);
   for (const each of report.lines) io.out(`      ${each}`);
   return verdict(io, branch, report.outcome);
