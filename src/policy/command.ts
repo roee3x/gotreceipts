@@ -79,6 +79,7 @@ function approvalLines(policy: Policy): string[] {
     return [
       'Approval: NOT LOCKED. The policy lists no signer, so nothing asks for a signature:',
       '  a change to a protected file, the policy file included, gets in like any other change.',
+      '  To list a signer: gotreceipts signer <name>',
     ];
   }
   return [

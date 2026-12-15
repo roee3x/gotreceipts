@@ -113,6 +113,11 @@ function readObject(value: unknown, where: string, allowed: readonly string[], f
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
+/** True for a text that may be the name of a level, a check or a signer. */
+export function isName(value: string): boolean {
+  return NAME.test(value);
+}
+
 /** The name of a level, a check or a signer. `isTaken` says whether another one already has it. */
 function readName(
   value: unknown,
@@ -340,7 +345,13 @@ const KEY_TYPES =
   '(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com)';
 /** A public key as it stands in a ".pub" file, without the comment: the type, one space, the body. */
 const PUBLIC_KEY = new RegExp(`^${KEY_TYPES} [A-Za-z0-9+/]{32,}={0,3}$`);
-const PUBLIC_KEY_WITH_COMMENT = new RegExp(`^${KEY_TYPES} [A-Za-z0-9+/]{32,}={0,3}\\s+\\S`);
+
+/** True for a text that may stand as the key of a signer: the type, one space, the body, and no comment. */
+export function isPublicKey(value: string): boolean {
+  return PUBLIC_KEY.test(value);
+}
+
+const PUBLIC_KEY_WITH_COMMENT =new RegExp(`^${KEY_TYPES} [A-Za-z0-9+/]{32,}={0,3}\\s+\\S`);
 
 function readPublicKey(value: unknown, where: string, before: readonly Signer[], fail: Fail): string | undefined {
   if (typeof value !== 'string' || !PUBLIC_KEY.test(value)) {

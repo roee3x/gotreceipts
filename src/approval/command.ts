@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -16,26 +16,15 @@ import { isProtectedPath, type Policy } from '../policy/policy.ts';
 import { countOf } from '../travel/receipt.ts';
 import { pickRemote, sendReceipts } from '../travel/remote.ts';
 import { readVersion } from '../version.ts';
-import { checkSignature, signFile } from './ssh.ts';
+import { DEFAULT_KEY } from './key.ts';
+import { checkSignature, keyMakingCommand, signFile } from './ssh.ts';
 import { approvalText, newApproval } from './statement.ts';
 import { approvalLabel, keepApproval } from './store.ts';
 
-/**
- * Where the approval key is looked for when no other file is named: in the home folder of
- * the person, as a whole path.
- *
- * It is shown as a whole path too, and never as "~/.ssh/...". "~" means the home folder only
- * in some shells. PowerShell on Windows hands it to ssh-keygen as it is, and ssh-keygen then
- * looks for a folder that is really named "~".
- */
-const DEFAULT_KEY = join(homedir(), '.ssh', 'gotreceipts_approval');
-
-/**
- * The command that makes a key at that place, in a form that works as it is typed. "-C" gives
- * the key a label. Without it, ssh-keygen writes the user name and the name of the machine
- * into the public half.
- */
-const MAKE_KEY = `ssh-keygen -t ed25519 -C gotreceipts -f ${/\s/.test(DEFAULT_KEY) ? `"${DEFAULT_KEY}"` : DEFAULT_KEY}`;
+/** The command that makes a key at the usual place by hand, in a form that works as it is typed. */
+const MAKE_KEY = keyMakingCommand(DEFAULT_KEY);
+/** The command of this tool that makes the key and lists it in the policy, in one step. */
+const LIST_SIGNER = 'gotreceipts signer <name>';
 /** The word the person types to sign. A whole word, so that it is not typed by reflex. */
 const CONFIRM_WORD = 'approve';
 /** How many changed files are written out before the rest is only counted. */
@@ -74,7 +63,9 @@ export const APPROVE_USAGE = [
   'With --pr, once the approval is on the remote, GitHub is asked to start the failed runs of',
   'the checks of that commit again. A check there that waited for the approval can then pass.',
   '',
-  'To make a key, once:',
+  'To make a key and list it in the policy, in one step:',
+  `  ${LIST_SIGNER}`,
+  'To make the key alone, by hand:',
   `  ${MAKE_KEY}`,
   'Give it a passphrase. A key without one can be used by anything that runs on your machine.',
   '',
@@ -162,7 +153,7 @@ function keyFile(named: string | undefined): KeyChoice {
   return {
     ok: false,
     reason: `there is no approval key at ${DEFAULT_KEY}`,
-    whatToDo: [`To make one: ${MAKE_KEY}`, 'To sign with another key: --key <file>'],
+    whatToDo: [`To make one, and list it in the policy: ${LIST_SIGNER}`, `To make one: ${MAKE_KEY}`, 'To sign with another key: --key <file>'],
   };
 }
 
@@ -326,7 +317,7 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
   const { approval } = policy;
   if (approval === undefined) {
     return cannotRun(
-      `the policy (${policyWords(source).which}) lists no signer, so there is no key an approval could be checked against. A first key is listed under approval.signers in gotreceipts.json`,
+      `the policy (${policyWords(source).which}) lists no signer, so there is no key an approval could be checked against. A first key is listed under approval.signers in gotreceipts.json: ${LIST_SIGNER}`,
     );
   }
 

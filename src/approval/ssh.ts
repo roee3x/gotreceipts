@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Signer } from '../policy/policy.ts';
+import { typed } from './key.ts';
 import { APPROVAL_NAMESPACE } from './statement.ts';
 
 /**
- * Signing and checking a signature, with the program "ssh-keygen".
+ * Making a key, signing, and checking a signature, with the program "ssh-keygen".
  *
  * It is the same mechanism git uses for signed commits, and it comes with OpenSSH, which is on
  * every machine that has git. So an approval needs nothing new installed, and its signature can
@@ -27,6 +28,55 @@ function whyNotStarted(error: Error): string {
   return (error as NodeJS.ErrnoException).code === 'ENOENT'
     ? 'the program "ssh-keygen" was not found. It comes with OpenSSH'
     : `the program "ssh-keygen" could not be started: ${error.message}`;
+}
+
+// --- making a key ---
+
+/**
+ * What ssh-keygen is given to make an approval key. "-C" gives the key a label. Without it,
+ * ssh-keygen writes the user name and the name of the machine into the public half.
+ *
+ * No passphrase is among them, and none must ever be: "-N" would hand it over on the command
+ * line, where this tool, and every program that lists the running programs, could read it.
+ * The program asks the person for it.
+ */
+export function keyMakingArguments(keyFile: string): string[] {
+  return ['-t', 'ed25519', '-C', 'gotreceipts', '-f', keyFile];
+}
+
+/** The same as a command a person can type. */
+export function keyMakingCommand(keyFile: string): string {
+  return `${SSH_KEYGEN} ${keyMakingArguments(typed(keyFile)).join(' ')}`;
+}
+
+export type KeyMade = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+/**
+ * Makes a key pair: `keyFile`, and its public half next to it as "<keyFile>.pub".
+ *
+ * The program talks to the terminal itself. It asks the person at the keyboard for a
+ * passphrase, twice, and this tool never sees what is typed. That is why the caller must not
+ * start this without a terminal: with nobody to ask, the program makes a key that has no
+ * passphrase, and says nothing about it.
+ */
+export function makeKey(keyFile: string): KeyMade {
+  const made = spawnSync(SSH_KEYGEN, keyMakingArguments(keyFile), { stdio: 'inherit' });
+  if (made.error !== undefined) return { ok: false, reason: whyNotStarted(made.error) };
+  if (made.status !== 0) return { ok: false, reason: 'ssh-keygen did not make the key. Its own message is above' };
+  return { ok: true };
+}
+
+/**
+ * True when the key can be used without a passphrase.
+ *
+ * The program is asked to print the public half of the key, with an empty passphrase as the
+ * answer to its question, so it asks nobody. It can do that only for a key that has none.
+ * "False" therefore means "not shown to be open", and not "has a passphrase": the program
+ * also ends badly for a file it cannot read at all.
+ */
+export function opensWithoutPassphrase(keyFile: string): boolean {
+  const opened = spawnSync(SSH_KEYGEN, ['-y', '-P', '', '-f', keyFile], { stdio: 'ignore', windowsHide: true });
+  return opened.error === undefined && opened.status === 0;
 }
 
 // --- signing ---

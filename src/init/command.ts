@@ -44,7 +44,7 @@ export const INIT_USAGE = [
   '',
   'A policy file that is already there is never overwritten.',
   'The policy that is written lists no signer. Until a key is added to it, nothing asks for a',
-  'signature.',
+  'signature. "gotreceipts signer <name>" adds one.',
   '',
   'Exit codes: 0 = the policy file was written, or the list was shown, 1 = nothing was written, 2 = the command could not run.',
 ].join('\n');
