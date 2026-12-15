@@ -150,6 +150,12 @@ export async function gateCommand(args: readonly string[], io: Io): Promise<Exit
   const { level } = chosen;
   const checks = checksForLevel(policy, level) ?? [];
 
+  // A check that belongs in the image is never run on the machine instead. That would be a
+  // silent default, and its record would say more than what happened.
+  if (policy.docker !== undefined && checks.some((check) => check.where !== 'machine')) {
+    return cannotRun('the policy runs its checks in a Docker image (its "docker" section), and this version of gotreceipts cannot build one yet');
+  }
+
   // 5. Say what will run before running it. A check that silently goes missing is then visible.
   const id = policyId(policy);
   const shortCommit = shortId(commit);
