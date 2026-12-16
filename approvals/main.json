@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "kind": "approval",
+  "tool": {
+    "name": "gotreceipts",
+    "version": "0.5.0"
+  },
+  "commit": "53096d347a2cb8a1ad21feab4fe1a294a5ce25cf",
+  "branch": "main",
+  "approvedAt": "2026-12-16T16:21:42.541Z"
+}
