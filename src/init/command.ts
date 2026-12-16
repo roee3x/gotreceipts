@@ -7,7 +7,7 @@ import type { Io } from '../main.ts';
 import { readOptions } from '../options.ts';
 import { showPolicy } from '../policy/command.ts';
 import { parsePolicy } from '../policy/parse.ts';
-import { POLICY_FILE_NAME } from '../policy/policy.ts';
+import { DEFAULT_DOCKER_FILE, POLICY_FILE_NAME } from '../policy/policy.ts';
 import { readStacks, recognised, stacksFolder, type Stack } from './stacks.ts';
 
 /**
@@ -16,6 +16,9 @@ import { readStacks, recognised, stacksFolder, type Stack } from './stacks.ts';
  * It decides one thing, which stack, and it never guesses. A stack that was asked for is
  * used. Otherwise the project is looked at, and a stack is used only when it is the one stack
  * that recognises the project. The policy is then written as it ships, letter for letter.
+ *
+ * With --docker, one section is added to that text, and nothing else in it changes: the stack
+ * says which checks run, the section says that they run inside the project's Docker image.
  *
  * It never overwrites. A policy that is already there is the user's, whatever is in it.
  */
@@ -33,12 +36,15 @@ export const INIT_USAGE = [
   '  --stack <name>  This stack',
   '',
   'Options:',
+  '  --docker        The checks run inside the Docker image of the project: the one that the',
+  `                  ${DEFAULT_DOCKER_FILE} at its top builds. The policy of the stack gets one more`,
+  '                  section, "docker", and the gate then builds the image from each commit',
   '  --list          List the stacks and what each is recognised by. Writes nothing',
   '  -h, --help      Show this help',
   '',
   'A policy file that is already there is never overwritten.',
   'The policy that is written lists no signer. Until a key is added to it, nothing asks for a',
-  'signature.',
+  'signature. "gotreceipts signer <name>" adds one.',
   '',
   'Exit codes: 0 = the policy file was written, or the list was shown, 1 = nothing was written, 2 = the command could not run.',
 ].join('\n');
@@ -76,12 +82,32 @@ function choose(stacks: readonly Stack[], asked: Stack | undefined, root: string
   return { chosen: only, why: `this is a ${only.name} project (it has ${only.recognisedBy.join(' and ')}).` };
 }
 
+/** What a user has to know before the first run when the checks run in an image. Shown after the notes of the stack. */
+const DOCKER_NOTES = [
+  'Because of --docker, the checks run inside the image. A tool that a check starts has to be in the image, not on this machine.',
+  'Docker has to be running when the gate runs. "gotreceipts doctor" says whether it answers.',
+  `${DEFAULT_DOCKER_FILE} and .dockerignore are protected files from now on, like the policy file: they decide what the checks run in.`,
+  'A check for known security problems stays a check of the policy. As a step of the image build, Docker would run it once and then keep the result.',
+];
+
+/**
+ * The text of a policy with the "docker" section added, in front of its tiers. Everything
+ * else stays as it ships, letter for letter. Undefined when the text has no tiers to put it
+ * in front of.
+ */
+export function withDockerSection(policyText: string): string | undefined {
+  const at = policyText.search(/^ {2}"tiers":/m);
+  if (at === -1) return undefined;
+  return `${policyText.slice(0, at)}  "docker": { "file": "${DEFAULT_DOCKER_FILE}" },\n${policyText.slice(at)}`;
+}
+
 export async function initCommand(args: readonly string[], io: Io): Promise<ExitCode> {
-  const start = readOptions({ command: 'init', usage: INIT_USAGE, values: ['stack'], switches: ['list'] }, args, io);
+  const start = readOptions({ command: 'init', usage: INIT_USAGE, values: ['stack'], switches: ['list', 'docker'] }, args, io);
   if (start.done) return start.code;
   const { options, cannotRun } = start;
 
   if (options.list === true && options.stack !== undefined) return cannotRun('give --list or --stack, not both');
+  if (options.list === true && options.docker === true) return cannotRun('give --list or --docker, not both');
 
   const shipped = readStacks(stacksFolder());
   if (!shipped.ok) return cannotRun(...shipped.errors);
@@ -119,21 +145,37 @@ export async function initCommand(args: readonly string[], io: Io): Promise<Exit
     return EXIT.REFUSED;
   }
 
+  // With --docker, the policy of the stack gets one more section: the checks run in the image
+  // that the project's Dockerfile builds. The stack says what runs, this section says where.
+  let policyText = chosen.policyText;
+  if (options.docker === true) {
+    if (!existsSync(join(root, DEFAULT_DOCKER_FILE))) {
+      io.out(`gotreceipts init: REFUSED: --docker is for a project with a ${DEFAULT_DOCKER_FILE} at its top, and this one has none.`);
+      io.out('The gate builds the image the checks run in from that file. Write it first, or leave --docker out.');
+      io.out('Nothing was written.');
+      return EXIT.REFUSED;
+    }
+    const withSection = withDockerSection(policyText);
+    if (withSection === undefined) return cannotRun(`the policy of the stack "${chosen.name}" has no place for a "docker" section`);
+    policyText = withSection;
+  }
+
   // The stacks were read strictly, so this policy is known to be valid.
-  const parsed = parsePolicy(chosen.policyText);
+  const parsed = parsePolicy(policyText);
   if (!parsed.ok) return cannotRun(...parsed.errors);
 
-  writeFileSync(path, chosen.policyText);
+  writeFileSync(path, policyText);
   io.out(`Written: ${POLICY_FILE_NAME}`);
   io.out('');
   showPolicy(io, parsed.policy);
   io.out('');
   io.out('What this policy checks, and what it does not:');
   io.out(`  ${chosen.page}`);
-  if (chosen.notes.length > 0) {
+  const notes = options.docker === true ? [...chosen.notes, ...DOCKER_NOTES] : chosen.notes;
+  if (notes.length > 0) {
     io.out('');
     io.out('Before the first run:');
-    for (const note of chosen.notes) io.out(`  ${note}`);
+    for (const note of notes) io.out(`  ${note}`);
   }
   io.out('');
   io.out('Next:');

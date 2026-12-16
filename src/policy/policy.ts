@@ -26,6 +26,19 @@ export interface Check {
   /** A check that runs longer than this fails. */
   readonly timeoutMinutes: number;
   readonly expect: Expect;
+  /**
+   * Set when the check runs on the machine itself although the policy has a "docker" section.
+   * Left out otherwise, so that writing the usual place changes nothing.
+   */
+  readonly where?: 'machine';
+}
+
+/** The image the checks run in: which file builds it, and how long the build may take. */
+export interface DockerSettings {
+  /** The Dockerfile, as a path from the top of the repository. */
+  readonly file: string;
+  /** A build that runs longer than this fails. */
+  readonly buildTimeoutMinutes: number;
 }
 
 /**
@@ -87,9 +100,18 @@ export interface Policy {
    * "false" changes nothing. Without it nothing leaves the clone unless a person runs "send".
    */
   readonly travel?: true;
+  /**
+   * Set when the checks run inside a Docker image that the gate builds from the commit.
+   * Left out otherwise: then every check runs on the machine itself.
+   */
+  readonly docker?: DockerSettings;
 }
 
 export const POLICY_FILE_NAME = 'gotreceipts.json';
+export const DEFAULT_DOCKER_FILE = 'Dockerfile';
+/** The file that says what a Docker build leaves out. It decides what is in the image, like the Dockerfile. */
+export const DOCKER_IGNORE_FILE = '.dockerignore';
+export const DEFAULT_BUILD_TIMEOUT_MINUTES = 30;
 export const DEFAULT_TIMEOUT_MINUTES = 30;
 export const DEFAULT_MAX_AGE_HOURS = 24;
 export const DEFAULT_APPROVAL_HOURS = 24;
@@ -138,12 +160,23 @@ export function tierForBranch(policy: Policy, branch: string): Tier | undefined 
 
 // --- protected files ---
 
-/** Every pattern of protected files: the policy file first, then what the policy lists. */
-export function protectedPatterns(policy: Pick<Policy, 'protected'>): readonly string[] {
-  return [POLICY_FILE_NAME, ...(policy.protected ?? []).filter((pattern) => pattern !== POLICY_FILE_NAME)];
+/**
+ * The files that are protected without being listed: the policy file, and with a "docker"
+ * section the files that decide what is in the image the checks run in.
+ */
+export function alwaysProtected(policy: Pick<Policy, 'docker'>): readonly string[] {
+  if (policy.docker === undefined) return [POLICY_FILE_NAME];
+  // Docker reads the ignore file that is named after the Dockerfile first, and the general one after it.
+  return [POLICY_FILE_NAME, policy.docker.file, `${policy.docker.file}${DOCKER_IGNORE_FILE}`, DOCKER_IGNORE_FILE];
+}
+
+/** Every pattern of protected files: the ones that are always protected first, then what the policy lists. */
+export function protectedPatterns(policy: Pick<Policy, 'protected' | 'docker'>): readonly string[] {
+  const always = alwaysProtected(policy);
+  return [...always, ...(policy.protected ?? []).filter((pattern) => !always.includes(pattern))];
 }
 
 /** True when a file is protected. `path` is counted from the top of the repository, with forward slashes. */
-export function isProtectedPath(policy: Pick<Policy, 'protected'>, path: string): boolean {
+export function isProtectedPath(policy: Pick<Policy, 'protected' | 'docker'>, path: string): boolean {
   return protectedPatterns(policy).some((pattern) => matcher(pattern, 'a file').test(path));
 }

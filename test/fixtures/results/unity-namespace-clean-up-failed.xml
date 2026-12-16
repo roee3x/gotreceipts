@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="1" result="Failed(Child)" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.0349302">
+  <test-suite type="TestSuite" id="1000" name="Sample Greeting" fullname="Sample Greeting" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.034930" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <failure>
+      <message><![CDATA[One or more child tests had errors]]></message>
+    </failure>
+    <test-suite type="Assembly" id="1020" name="Sample.Greeting.EditModeTests.dll" fullname="C:/work/sample-greeting/Library/ScriptAssemblies/Sample.Greeting.EditModeTests.dll" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.027039" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="141240" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <failure>
+        <message><![CDATA[One or more child tests had errors]]></message>
+      </failure>
+      <test-suite type="TestSuite" id="1021" name="Sample" fullname="Sample" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.026435" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <failure>
+          <message><![CDATA[One or more child tests had errors]]></message>
+        </failure>
+        <test-suite type="TestSuite" id="1022" name="Tests" fullname="Sample.Tests" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.026020" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <failure>
+            <message><![CDATA[One or more child tests had errors]]></message>
+          </failure>
+          <test-suite type="SetUpFixture" id="1017" name="Guarded" fullname="Sample.Tests.Guarded.GuardedSetUp" classname="Sample.Tests.Guarded.GuardedSetUp" runstate="Runnable" testcasecount="1" result="Failed" label="Error" site="TearDown" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.024809" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <failure>
+              <message><![CDATA[TearDown : System.InvalidOperationException : the clean-up of the namespace failed]]></message>
+              <stack-trace><![CDATA[--TearDown
+  at Sample.Tests.Guarded.GuardedSetUp.AfterTheNamespace () [0x00001] in C:\work\sample-greeting\Assets\Tests\EditMode\GuardedTests.cs:13 
+  at (wrapper managed-to-native) System.Reflection.RuntimeMethodInfo.InternalInvoke(System.Reflection.RuntimeMethodInfo,object,object[],System.Exception&)
+  at System.Reflection.RuntimeMethodInfo.Invoke (System.Object obj, System.Reflection.BindingFlags invokeAttr, System.Reflection.Binder binder, System.Object[] parameters, System.Globalization.CultureInfo culture) [0x0006a] in <b2ed3aa968d84284a17b07ec9195055c>:0 ]]></stack-trace>
+            </failure>
+            <test-suite type="TestFixture" id="1018" name="GuardedTests" fullname="Sample.Tests.Guarded.GuardedTests" classname="Sample.Tests.Guarded.GuardedTests" runstate="Runnable" testcasecount="1" result="Passed" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.018345" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-case id="1019" name="ThisTestPasses" fullname="Sample.Tests.Guarded.GuardedTests.ThisTestPasses" methodname="ThisTestPasses" classname="Sample.Tests.Guarded.GuardedTests" runstate="Runnable" seed="1394305659" result="Passed" start-time="2026-12-14 16:39:47Z" end-time="2026-12-14 16:39:47Z" duration="0.010817" asserts="0">
+                <properties>
+                  <property name="retryIteration" value="0" />
+                  <property name="repeatIteration" value="0" />
+                </properties>
+                <output><![CDATA[Saving results to: C:\work\sample-greeting\TestResults\namespace-clean-up.xml
+]]></output>
+              </test-case>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

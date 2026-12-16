@@ -1,0 +1,1 @@
+Error: The project at "C:\work\my-game" is already open in a running Editor (PID 4242). Close it and run the command again.

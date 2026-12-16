@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="2" result="Failed(Child)" total="2" passed="0" failed="2" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-14 16:39:15Z" end-time="2026-12-14 16:39:15Z" duration="0.0237324">
+  <test-suite type="TestSuite" id="1000" name="Sample Greeting" fullname="Sample Greeting" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:15Z" end-time="2026-12-14 16:39:15Z" duration="0.023732" total="2" passed="0" failed="2" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <failure>
+      <message><![CDATA[One or more child tests had errors]]></message>
+    </failure>
+    <test-suite type="Assembly" id="1020" name="Sample.Greeting.EditModeTests.dll" fullname="C:/work/sample-greeting/Library/ScriptAssemblies/Sample.Greeting.EditModeTests.dll" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:15Z" end-time="2026-12-14 16:39:15Z" duration="0.016091" total="2" passed="0" failed="2" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="229536" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <failure>
+        <message><![CDATA[One or more child tests had errors]]></message>
+      </failure>
+      <test-suite type="TestSuite" id="1021" name="Sample" fullname="Sample" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:15Z" end-time="2026-12-14 16:39:15Z" duration="0.015332" total="2" passed="0" failed="2" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <failure>
+          <message><![CDATA[One or more child tests had errors]]></message>
+        </failure>
+        <test-suite type="TestSuite" id="1022" name="Tests" fullname="Sample.Tests" runstate="Runnable" testcasecount="12" result="Failed" site="Child" start-time="2026-12-14 16:39:15Z" end-time="2026-12-14 16:39:15Z" duration="0.014744" total="2" passed="0" failed="2" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <failure>
+            <message><![CDATA[One or more child tests had errors]]></message>
+          </failure>
+          <test-suite type="TestFixture" id="1014" name="SetUpTests" fullname="Sample.Tests.SetUpTests" classname="Sample.Tests.SetUpTests" runstate="Runnable" testcasecount="2" result="Failed" label="Error" site="SetUp" start-time="2026-12-14 16:39:15Z" end-time="2026-12-14 16:39:15Z" duration="0.013141" total="2" passed="0" failed="2" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <failure>
+              <message><![CDATA[System.InvalidOperationException : the set-up failed]]></message>
+              <stack-trace><![CDATA[  at Sample.Tests.SetUpTests.BeforeAllTests () [0x00001] in C:\work\sample-greeting\Assets\Tests\EditMode\SetUpTests.cs:12 
+  at (wrapper managed-to-native) System.Reflection.RuntimeMethodInfo.InternalInvoke(System.Reflection.RuntimeMethodInfo,object,object[],System.Exception&)
+  at System.Reflection.RuntimeMethodInfo.Invoke (System.Object obj, System.Reflection.BindingFlags invokeAttr, System.Reflection.Binder binder, System.Object[] parameters, System.Globalization.CultureInfo culture) [0x0006a] in <b2ed3aa968d84284a17b07ec9195055c>:0 ]]></stack-trace>
+            </failure>
+            <output><![CDATA[Saving results to: C:\work\sample-greeting\TestResults\set-up-failed.xml
+]]></output>
+            <test-case id="1015" name="FirstTest" fullname="Sample.Tests.SetUpTests.FirstTest" methodname="FirstTest" classname="Sample.Tests.SetUpTests" runstate="Runnable" seed="1054615206" result="Failed" label="Error" site="Parent" start-time="0001-01-01 00:00:00Z" end-time="0001-01-01 00:00:00Z" duration="0.000000" asserts="0">
+              <properties />
+              <failure>
+                <message><![CDATA[OneTimeSetUp: System.InvalidOperationException : the set-up failed]]></message>
+              </failure>
+            </test-case>
+            <test-case id="1016" name="SecondTest" fullname="Sample.Tests.SetUpTests.SecondTest" methodname="SecondTest" classname="Sample.Tests.SetUpTests" runstate="Runnable" seed="1741997943" result="Failed" label="Error" site="Parent" start-time="0001-01-01 00:00:00Z" end-time="0001-01-01 00:00:00Z" duration="0.000000" asserts="0">
+              <properties />
+              <failure>
+                <message><![CDATA[OneTimeSetUp: System.InvalidOperationException : the set-up failed]]></message>
+              </failure>
+            </test-case>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>
