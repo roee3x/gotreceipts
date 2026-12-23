@@ -12,6 +12,7 @@ import { pullRequestNow, pullRequestNumber, targetOf, whyNotOpen } from '../merg
 import { commitAskedFor, readOptions } from '../options.ts';
 import { targetNow, type PolicySource, type Target } from '../policy/committed.ts';
 import { isProtectedPath, type Policy } from '../policy/policy.ts';
+import { plainToShow } from '../shown-text.ts';
 import { countOf } from '../travel/receipt.ts';
 import { pickRemote, sendReceipts } from '../travel/remote.ts';
 import { readVersion } from '../version.ts';
@@ -144,7 +145,8 @@ function changeLines(root: string, policy: Policy, source: PolicySource, commit:
   const rest = marked.length - FILES_SHOWN;
   return [
     `changes: ${files.length} ${files.length === 1 ? 'file is' : 'files are'} not the same as on ${source.shown}`,
-    ...marked.slice(0, FILES_SHOWN).map((file) => `  ${file.protected ? '[protected] ' : ''}${file.path}`),
+    // A name comes out of the commit. It is shown so that it cannot repaint this screen, or add a line to it.
+    ...marked.slice(0, FILES_SHOWN).map((file) => `  ${file.protected ? '[protected] ' : ''}${plainToShow(file.path)}`),
     ...(rest > 0 ? [`  and ${rest} more. All of them: git diff --stat ${shortId(source.commit)} ${shortId(commit)}`] : []),
   ];
 }
@@ -303,7 +305,8 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
   // 3. What is about to be approved, shown before anything is signed.
   const now = Date.now();
   const proof = proofOf(root, rules, { commit, level: tier.level, branch, now });
-  const title = git(['log', '-1', '--format=%s', commit], root).stdout.trim();
+  // The title is written by whoever made the commit, and it may hold any character.
+  const title = plainToShow(git(['log', '-1', '--format=%s', commit], root).stdout.trim());
   io.out(`gotreceipts approve: commit ${shortCommit} into "${branch}"`);
   say(`commit: ${shortCommit} ${title}`);
   // Said before anything that rests on it: the policy, the need for an approval, the list of changes.

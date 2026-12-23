@@ -322,6 +322,55 @@ test('a new file in a protected folder is protected, also when its name holds a 
   assert.equal(tryPush(s.repo, commit, 'develop', s.base).status, 1);
 });
 
+// --- what the owner is shown cannot be repainted by the commit ---
+
+test('text from the commit cannot repaint the screen the owner signs from, or add a line to it', (t) => {
+  const s = scene(t);
+  const escape = '\u001b';
+
+  // Two files with names that act on a screen: a line separator, and a mark that turns the letters around.
+  writeIn(s.repo, 'checks/one\u2028two.js', 'process.exit(0);\n');
+  writeIn(s.repo, 'checks/\u202egnp.js', 'process.exit(0);\n');
+  // A Hebrew name acts on nothing, and has to stay readable.
+  writeIn(s.repo, 'notes/שלום.txt', 'hello\n');
+  assert.equal(gitIn(s.repo, 'add', '--all').status, 0);
+  // A name with a line feed. Windows cannot hold such a file, so it is put into the commit without
+  // the folder, and git on Windows is told for this one call not to refuse the name. A commit
+  // that was made on another system can hold it all the same.
+  const content = gitIn(s.repo, 'hash-object', '-w', 'data.txt').stdout.trim();
+  const planted = gitIn(s.repo, '-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${content},checks/first\n  second.js`);
+  assert.equal(planted.status, 0, planted.stderr);
+  // The title: "one line up, erase the line", and then "hidden text".
+  const title = `fix: a small thing${escape}[1A${escape}[2K${escape}[8m`;
+  assert.equal(gitIn(s.repo, 'commit', '--quiet', '-m', title).status, 0);
+  const short = gitIn(s.repo, 'rev-parse', '--short=7', 'HEAD').stdout.trim();
+
+  const shown = approve(s.repo, s.owner, ['--for', 'develop'], 'no\n').stdout;
+  // Nothing that acts is left on the screen. The line feed is the tool's own: it ends each of its lines.
+  assert.doesNotMatch(shown, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202e]/u);
+  assert.ok(shown.includes(`\n  commit: ${short} fix: a small thing?[1A?[2K?[8m\n`), shown);
+  assert.ok(
+    shown.includes(
+      [
+        '  changes: 4 files are not the same as on origin/develop',
+        '    [protected] checks/first?  second.js',
+        '    [protected] checks/one?two.js',
+        '    [protected] checks/?gnp.js',
+        '    notes/שלום.txt',
+        '',
+      ].join('\n'),
+    ),
+    shown,
+  );
+
+  // The same names in the line the doors print: one line, and nothing in it that acts.
+  const verify = runCli(s.repo, ['verify', '--for', 'develop']).stdout;
+  assert.ok(
+    verify.includes('\n  3 protected files are not the same as on origin/develop: checks/first?  second.js, checks/one?two.js, checks/?gnp.js\n'),
+    verify,
+  );
+});
+
 // --- what the owner is shown is compared with the branch as the remote has it ---
 
 test('"approve --for" compares with the branch as the remote has it now, not as the clone remembers it', (t) => {
