@@ -343,7 +343,7 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
     return EXIT.REFUSED;
   }
   say(`signed by ${signing.signer}`);
-  say(`kept as ${approvalLabel(commit, branch)}`);
+  say(`kept as ${approvalLabel(root, commit, branch)}`);
   say(`it counts for ${approval.maxAgeHours} hours, for this commit and this branch only`);
 
   // 7. When the policy says records and approvals travel, it goes to the remote now. The

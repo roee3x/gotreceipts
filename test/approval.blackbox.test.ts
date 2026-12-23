@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { checkSignature } from '../src/approval/ssh.ts';
@@ -536,6 +536,25 @@ test('a branch with a slash in its name gets a file name without one', (t) => {
   assert.match(approved.stdout, /policy: the one in this commit, because "version\/1\.0" does not exist yet/);
   assert.match(approved.stdout, new RegExp(`kept as \\.git/gotreceipts/approvals/${commit}/version%2F1\\.0\\.json`));
   assert.equal(runCli(s.repo, ['verify', '--for', 'version/1.0']).status, 0);
+});
+
+test('in a second working folder, "approve" names the place of the approval as it is reached from there', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo);
+  const second = `${s.repo}-second`;
+  t.after(() => gitIn(s.repo, 'worktree', 'remove', '--force', second));
+  const added = gitIn(s.repo, 'worktree', 'add', '--quiet', '--detach', second);
+  assert.equal(added.status, 0, added.stderr);
+
+  const approved = approve(second, s.owner, ['--for', 'main']);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+
+  // In that folder ".git" is a small file, and the approvals are in the .git folder of the first one.
+  const place = /^ {2}kept as (.+)$/m.exec(approved.stdout)?.[1] ?? '';
+  assert.match(place, new RegExp(`^\\.\\./[^/]+/\\.git/gotreceipts/approvals/${commit}/main\\.json$`));
+  assert.ok(existsSync(resolve(second, place)), `nothing is at "${place}", seen from the second working folder`);
+  // And the first folder finds it: the two share one store.
+  assert.equal(runCli(s.repo, ['verify', '--for', 'main']).status, 0);
 });
 
 test('what "approve" cannot do, it says, and signs nothing', (t) => {

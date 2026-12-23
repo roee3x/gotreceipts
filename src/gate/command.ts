@@ -284,7 +284,7 @@ export async function gateCommand(args: readonly string[], io: Io): Promise<Exit
     io.err('gotreceipts gate: CANNOT RUN: the record could not be written, so this run has no receipt.');
     return EXIT.CANNOT_RUN;
   }
-  io.out(`Record: ${recordLabel(record)}`);
+  io.out(`Record: ${recordLabel(root, record)}`);
   io.out(`VERDICT: ${outcome.passed ? 'PASS' : 'FAIL'} (level ${level}, commit ${shortCommit})`);
   return outcome.passed ? EXIT.PASS : EXIT.REFUSED;
 }

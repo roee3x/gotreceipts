@@ -10,9 +10,9 @@ function recordsFolder(root: string): string | undefined {
   return store === undefined ? undefined : join(store, 'records');
 }
 
-/** How a record's place is shown to the user: without the machine's folders in front of it. */
-export function recordLabel(record: Pick<GateRecord, 'commit' | 'level'>): string {
-  return storeLabel('records', record.commit, `${record.level}.json`);
+/** How a record's place is shown to the user: the path to it from the top of the working folder, `root`. */
+export function recordLabel(root: string, record: Pick<GateRecord, 'commit' | 'level'>): string {
+  return storeLabel(root, 'records', record.commit, `${record.level}.json`);
 }
 
 /**
