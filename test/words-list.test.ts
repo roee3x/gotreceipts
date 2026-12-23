@@ -24,7 +24,7 @@ test('spaces around an entry are removed, spaces inside are kept', () => {
 });
 
 test('Windows line endings and a byte-order mark are handled', () => {
-  const entries = parseWordList('﻿Zorblax\r\nQuillon\r\n');
+  const entries = parseWordList('\uFEFFZorblax\r\nQuillon\r\n');
   assert.deepEqual(entries, [
     { text: 'Zorblax', line: 1 },
     { text: 'Quillon', line: 2 },

@@ -61,8 +61,14 @@ test('install writes both hooks and reports what is enforced and what is not', (
   assert.match(result.stdout, /Claude Code hook\s+INSTALLED/);
   assert.match(result.stdout, /This clone stops:\n {2}- "git push" of a commit that has no valid record/);
   assert.match(result.stdout, /- Claude Code running a bare "gh pr merge"/);
+  // Everything the agent hook refuses is in the list, and what it tells the agent to do instead.
+  assert.match(result.stdout, /- Claude Code running "git push --no-verify", also when the option is shortened, or a push that names another hooks folder\.\n\s+It is told to push without that option\./);
+  assert.match(result.stdout, /- Claude Code running "gotreceipts approve", "gotreceipts signer" or "gotreceipts uninstall"\.\n\s+They are for a person to run/);
   assert.match(result.stdout, /It does not stop:\n {2}- "git push --no-verify" typed by a person/);
   assert.match(result.stdout, /The merge button on GitHub/);
+  // And the list of what it does not stop says that the agent hook is no lock.
+  assert.match(result.stdout, /- An agent that looks for a way to switch the push hook off\./);
+  assert.match(result.stdout, /- A guarded branch that is deleted on the remote and pushed again\./);
   assert.equal(lastLine(result.stdout), ALL_IN_PLACE);
 
   assert.match(readFileSync(hookPath(repo), 'utf8'), /^# gotreceipts:managed-hook pre-push$/m);

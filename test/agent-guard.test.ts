@@ -85,6 +85,121 @@ test('"git push --no-verify" is stopped', () => {
   }
 });
 
+test('a shortened "--no-verify" is stopped like the whole word: git takes a shortening that fits one option only', () => {
+  for (const line of [
+    // Tried with git 2.46: these two skip the hook exactly like the whole word.
+    'git push --no-verif',
+    'git push --no-veri origin main',
+    'git push origin main --no-veri',
+    'git -C sub/folder push --no-veri',
+    'git -c core.sshCommand=ssh push origin x --no-verif',
+    'bash -c "git push --no-veri"',
+    'npm test && git.exe push --no-veri',
+    // These also fit "--no-verbose", so git 2.46 refuses them as unclear. A git without that
+    // option would take them. Too wide is the safe side here, and it costs nothing.
+    'git push --no-ver',
+    'git push --no-ve origin main',
+    'git push --no-v',
+  ]) {
+    assert.equal(forbiddenCommand(line), 'push-no-verify', line);
+  }
+});
+
+test('a push that names another hooks folder among its options is stopped: the installed hook would not run', () => {
+  for (const line of [
+    'git -c core.hooksPath=/dev/null push',
+    'git -c core.hooksPath= push origin main',
+    'git -c core.hooksPath=empty push origin feature/x',
+    'git -c "core.hooksPath=C:/some folder" push',
+    // Git does not tell capital letters apart in the name of a setting.
+    'git -c CORE.HOOKSPATH=empty push origin main',
+    'git -c core.hookspath=empty push',
+    'git -c core.sshCommand=ssh -c core.hooksPath=empty push origin main',
+    'git -C sub/folder -c core.hooksPath=empty push',
+    // The same setting, with its value taken from the environment.
+    'git --config-env=core.hooksPath=EMPTY_FOLDER push',
+    'EMPTY_FOLDER=/tmp/none git --config-env=core.hooksPath=EMPTY_FOLDER push origin main',
+    'cmd /c git -c core.hooksPath=empty push',
+    'npm test; git.exe -c core.hooksPath=empty push',
+  ]) {
+    assert.equal(forbiddenCommand(line), 'push-hooks-path', line);
+  }
+});
+
+test('"gotreceipts uninstall" is stopped: it takes the check before a push out of the clone', () => {
+  for (const line of [
+    'gotreceipts uninstall',
+    'npx gotreceipts uninstall',
+    'npx gotreceipts@0.6.0 uninstall',
+    'node dist/cli.js uninstall',
+    'node "C:/tools/gotreceipts/dist/cli.js" uninstall',
+    'git status && gotreceipts.cmd uninstall',
+    'bash -c "gotreceipts uninstall"',
+    'powershell -Command "gotreceipts uninstall"',
+  ]) {
+    assert.equal(forbiddenCommand(line), 'uninstall', line);
+  }
+
+  const message = guardMessage('uninstall', 'node "/opt/tool/cli.js"');
+  assert.match(message, /"gotreceipts uninstall" removes the check that runs before a push/);
+  assert.match(message, /They run the command in their own terminal/);
+  assert.match(message, /Do not look for another way to switch the hooks off/);
+  // It names no command for the agent to run, so it does not say how to start the tool.
+  assert.doesNotMatch(message, /start it as/);
+});
+
+test('"gotreceipts signer" is stopped: who may sign is for a person to say', () => {
+  for (const line of [
+    'gotreceipts signer owner',
+    'gotreceipts signer owner --key ~/.ssh/some_key.pub',
+    'npx gotreceipts signer me',
+    'node dist/cli.js signer owner',
+    'node "C:/tools/gotreceipts/dist/cli.js" signer owner --key keys/mine.pub',
+    'git status; gotreceipts.cmd signer owner',
+    'sh -c \'gotreceipts signer owner\'',
+  ]) {
+    assert.equal(forbiddenCommand(line), 'signer', line);
+  }
+
+  const message = guardMessage('signer', 'node "/opt/tool/cli.js"');
+  assert.match(message, /"gotreceipts signer" lists the key whose signature counts/);
+  assert.match(message, /They run the command in their own terminal/);
+  assert.match(message, /Do not list a key yourself/);
+  assert.doesNotMatch(message, /start it as/);
+});
+
+test('reading about those commands is not stopped, and neither are the same words in another place', () => {
+  for (const line of [
+    'gotreceipts uninstall --help',
+    'gotreceipts uninstall -h',
+    'gotreceipts signer --help',
+    'node dist/cli.js signer -h',
+    'gotreceipts install',
+    'gotreceipts doctor',
+    'gotreceipts policy',
+    'npm uninstall gotreceipts',
+    'npm uninstall -g gotreceipts',
+    'git commit -m "docs: what uninstall does, and who the signer is"',
+    'grep -rn "gotreceipts uninstall" README.md',
+    'echo "gotreceipts signer owner"',
+    // Another hooks folder, and no push: nothing goes anywhere.
+    'git config core.hooksPath .githooks',
+    'git -c core.hooksPath=empty status',
+    'git -c core.hooksPath=empty commit -m "wip"',
+    'git config --get core.hooksPath',
+    'git log --grep "core.hooksPath="',
+    // Other options of a push that start alike.
+    'git push --no-verbose',
+    'git push --no-thin origin main',
+    'git push --no',
+    'git push -n origin main',
+    // The hook of a commit is not the check before a push.
+    'git commit --no-veri -m "wip"',
+  ]) {
+    assert.equal(forbiddenCommand(line), undefined, line);
+  }
+});
+
 test('everything else is let through', () => {
   for (const line of [
     '',
@@ -184,4 +299,10 @@ test('the message names the command to use instead, and how to start the tool', 
   const push = guardMessage('push-no-verify', 'node "/opt/tool/cli.js"');
   assert.match(push, /Push without that option/);
   assert.match(push, /run "gotreceipts gate" to make one/);
+
+  const hooksPath = guardMessage('push-hooks-path', 'node "/opt/tool/cli.js"');
+  assert.match(hooksPath, /a push with "core\.hooksPath" among its options runs other hooks than the installed ones/);
+  assert.match(hooksPath, /Push without that option/);
+  assert.match(hooksPath, /run "gotreceipts gate" to make one/);
+  assert.match(hooksPath, /start it as: node "\/opt\/tool\/cli\.js"$/);
 });

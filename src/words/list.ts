@@ -1,3 +1,5 @@
+import { withoutMark } from '../read-text.ts';
+
 /** One entry of the private word list. */
 export interface WordEntry {
   /** The entry as written, without the spaces around it. */
@@ -14,7 +16,7 @@ export interface WordEntry {
  */
 export function parseWordList(content: string): WordEntry[] {
   const entries: WordEntry[] = [];
-  const lines = content.replace(/^﻿/, '').split(/\r?\n/);
+  const lines = withoutMark(content).split(/\r?\n/);
   lines.forEach((raw, index) => {
     const text = raw.trim();
     if (text === '' || text.startsWith('#')) return;

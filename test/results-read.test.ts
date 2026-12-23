@@ -55,7 +55,7 @@ test('what looks like a tag inside a comment or a CDATA block is not one', () =>
 });
 
 test('the invisible mark some programs put in front of a file is not part of it', () => {
-  assert.deepEqual(tagsOf('﻿<a/>'), ['a/']);
+  assert.deepEqual(tagsOf('\uFEFF<a/>'), ['a/']);
 });
 
 test('a text that is cut off, or whose tags do not fit, is refused', () => {
