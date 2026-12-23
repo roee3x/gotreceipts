@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { cliPath, gitIn, homeWith, lastLine, looseFiles, runCli, tempRepo, writeIn, type RunResult } from './helpers/temp-repo.ts';
+import { cliPath, gitIn, homeWith, lastLine, looseFiles, NO_AGENT, runCli, tempRepo, writeIn, type RunResult } from './helpers/temp-repo.ts';
 
 const POLICY = {
   schema: 1,
@@ -14,9 +14,8 @@ const POLICY = {
   tiers: [{ branch: 'feature/*', level: 'G0' }],
 };
 
-/** A machine on which Claude Code is used, and one on which no coding agent is. */
+/** A machine on which Claude Code is used. The other machine of these tests is NO_AGENT, the one every test starts from. */
 const WITH_CLAUDE_CODE = homeWith('.claude');
-const NO_AGENT = homeWith();
 
 const SETTINGS = '.claude/settings.local.json';
 const SKILL = '.claude/skills/gotreceipts/SKILL.md';
@@ -58,6 +57,18 @@ test('on a machine with no coding agent, install writes the push hook only, and 
   assert.match(doctor.stdout, /coding agents\s+NONE FOUND on this machine or in this project\n\s+to set one up anyway: gotreceipts install --agent <name>/);
   assert.match(doctor.stdout, /- A coding agent\. No agent hook is in place here/);
   assert.equal(lastLine(doctor.stdout), PUSH_HOOK_ONLY);
+});
+
+test('a test that names no machine runs on one with no coding agent, whatever the machine of the tests has', (t) => {
+  const repo = tempRepo(t, { policy: POLICY });
+
+  // The helper that starts the tool gives it a home folder with nothing in it. Left to the
+  // machine, a test would find the agents of whoever runs it: it would mean one thing there
+  // and another in CI, where no agent is.
+  const result = runCli(repo, ['install']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^ {2}coding agents: none found on this machine or in this project$/m);
+  assert.equal(lastLine(result.stdout), PUSH_HOOK_ONLY);
 });
 
 test('"--agent" names one agent, whether it is found or not', (t) => {

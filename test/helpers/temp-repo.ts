@@ -130,12 +130,17 @@ export function tempRepo(t: TestContext, options: RepoOptions = {}): string {
   return repo;
 }
 
-/** Runs the built tool in `cwd`. `input` is what the tool reads, as if it were piped to it. */
+/**
+ * Runs the built tool in `cwd`. `input` is what the tool reads, as if it were piped to it.
+ *
+ * The tool runs on a machine with no coding agent (NO_AGENT, below), unless `extraEnv` names
+ * another home folder.
+ */
 export function runCli(cwd: string, args: string[], extraEnv: Record<string, string> = {}, input = ''): RunResult {
   const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, ...extraEnv },
+    env: { ...process.env, ...NO_AGENT, ...extraEnv },
     input,
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -212,6 +217,17 @@ export function homeWith(...folders: string[]): Record<string, string> {
   // Node reads the home folder from HOME on Linux and macOS, and from USERPROFILE on Windows.
   return { HOME: home, USERPROFILE: home };
 }
+
+/**
+ * The machine every test runs the tool on, unless the test names another: one with no coding
+ * agent.
+ *
+ * What "install" writes and what "doctor" reports depend on the agents of the machine. The
+ * machine of the person who runs the tests has some, and the machines of CI have none. A test
+ * that left this to the machine would mean one thing here and another there, and could pass
+ * on the one machine for ever. So a test that is about an agent says which one, with homeWith.
+ */
+export const NO_AGENT = homeWith();
 
 /**
  * An environment in which no temporary folder can be made: the place for them is a folder that
