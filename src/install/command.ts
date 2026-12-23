@@ -51,7 +51,8 @@ export const INSTALL_USAGE = [
   '                      stopped, and the agent is told what to run. The commands that are for',
   '                      a person, such as "gotreceipts approve", are stopped too. Before the',
   '                      agent edits a protected file, such as the policy file, the user is',
-  '                      asked first.',
+  '                      asked first. An agent that cannot ask, such as Codex, edits the',
+  '                      file, and the user is shown a warning.',
   '  skill               A short text that tells the agent how to work with the gate: when to',
   '                      run it, and how to read a refusal. It stops nothing.',
   '',
@@ -206,7 +207,7 @@ function installAgentHook(agent: Agent, root: string, launcher: Launcher): strin
       return [
         result.outcome === 'written' ? `written into ${file}` : `was already in ${file}, written again`,
         ...(result.newlyExcluded ? ['That file holds paths of this machine. It is now kept out of git through .git/info/exclude.'] : []),
-        ...(agent.afterInstall === undefined ? [] : [agent.afterInstall]),
+        ...(agent.afterInstall ?? []),
       ];
     case 'unreadable':
       return [`NOT WRITTEN: ${file} could not be read: ${result.reason}. Nothing in it was changed.`];

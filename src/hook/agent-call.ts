@@ -6,6 +6,7 @@ import { headCommit, repoRoot } from '../git.ts';
 import { startLine } from '../install/hook-script.ts';
 import { currentLauncher } from '../install/hooks.ts';
 import { isObject, type JsonObject } from '../json.ts';
+import { inWords } from '../listing.ts';
 import { policyInCommit } from '../policy/committed.ts';
 import { isProtectedPath } from '../policy/policy.ts';
 import { withoutMark } from '../read-text.ts';
@@ -22,7 +23,9 @@ import { withoutMark } from '../read-text.ts';
  *   the reason. The agent reads the reason.
  *
  *   An edit of a protected file is put to the user, with the reason. A protected file is part
- *   of the gate itself, so the person decides, not the agent.
+ *   of the gate itself, so the person decides, not the agent. Some agents cannot ask their
+ *   user. For them the edit goes on, and the user and the agent are each told what it is. The
+ *   push hook and the merge command then ask for the approval such a change needs.
  *
  *   Every other call passes.
  *
@@ -39,13 +42,21 @@ import { withoutMark } from '../read-text.ts';
  * noticed at the door, where the commit is compared with its target branch.
  */
 
+/** What is said in place of the question, when the agent cannot ask its user. The edit then goes on. */
+export interface Unasked {
+  /** What the user is shown. */
+  readonly toUser: string;
+  /** What the agent is told. */
+  readonly toAgent: string;
+}
+
 /** What is said about one call of an agent. */
 export type Ruling =
   | { readonly kind: 'pass' }
   /** The call is refused. The reason is for the agent. */
   | { readonly kind: 'deny'; readonly reason: string }
   /** The user is asked first. The reason is for the user. */
-  | { readonly kind: 'ask'; readonly reason: string };
+  | { readonly kind: 'ask'; readonly reason: string; readonly unasked: Unasked };
 
 const PASS: Ruling = { kind: 'pass' };
 
@@ -141,34 +152,50 @@ export function pathInRepository(root: string, cwd: string, file: string): strin
   return inside.replace(/\\/g, '/');
 }
 
-/** The text the user reads when the agent asks them about an edit of a protected file. */
-function protectedFileMessage(path: string): string {
-  return [
-    `GotReceipts: "${path}" is a protected file. It is part of this repository's merge gate.`,
-    'A change to it changes what every later commit has to pass, and it needs the approval of the owner before it can be merged.',
-    'Allow this edit only if you want the gate itself changed.',
-  ].join(' ');
-}
-
-/**
- * The edit of a file: the user is asked when the file is protected, and every other edit
- * passes. `cwd` is the folder the agent works in. A relative path is counted from it.
- */
-export function ruleOnEdit(file: string, cwd: string): Ruling {
+/** The path of a file as the policy names it, when the policy protects it. Undefined for every other file. */
+function protectedPath(file: string, cwd: string): string | undefined {
   // The repository is the one the file is in. The session may have been started in a folder above it.
   const folder = folderOf(isAbsolute(file) ? file : resolve(cwd, file));
   const root = folder === undefined ? undefined : repoRoot(folder);
-  if (root === undefined) return PASS;
+  if (root === undefined) return undefined;
   const path = pathInRepository(root, cwd, file);
-  if (path === undefined) return PASS;
+  if (path === undefined) return undefined;
 
   // The list of protected files is the committed one. The file in the folder may be the very
   // thing that is being edited. A repository with no committed policy does not use the gate
   // yet, so it has nothing to protect: its first policy is written without a question.
   const head = headCommit(root);
   const committed = head === undefined ? undefined : policyInCommit(root, head);
-  if (committed?.kind !== 'policy') return PASS;
-  if (!isProtectedPath(committed.policy, path)) return PASS;
+  if (committed?.kind !== 'policy') return undefined;
+  return isProtectedPath(committed.policy, path) ? path : undefined;
+}
 
-  return { kind: 'ask', reason: protectedFileMessage(path) };
+/**
+ * What is said about an edit of protected files: the question for the user, and what is said
+ * in its place when the agent cannot ask. All three start and go on with the same words.
+ */
+function aboutProtected(paths: readonly string[]): Pick<Extract<Ruling, { kind: 'ask' }>, 'reason' | 'unasked'> {
+  const one = paths.length === 1;
+  const what = one
+    ? `GotReceipts: "${paths[0]}" is a protected file. It is part of this repository's merge gate.`
+    : `GotReceipts: ${inWords(paths.map((path) => `"${path}"`))} are protected files. They are part of this repository's merge gate.`;
+  const them = one ? 'it' : 'them';
+  const why = `A change to ${them} changes what every later commit has to pass, and it needs the approval of the owner before it can be merged.`;
+  return {
+    reason: `${what} ${why} Allow this edit only if you want the gate itself changed.`,
+    unasked: {
+      toUser: `${what} This agent cannot ask you before it edits a file, so the edit goes on. ${why} Undo the edit if you did not want the gate itself changed.`,
+      toAgent: `${what} ${why} Tell the user that you are changing ${them}, and why. The approval is for the owner to give. Do not try to make one.`,
+    },
+  };
+}
+
+/**
+ * The edit of one file or of several at once: the user is asked when one of them is
+ * protected, and every other edit passes. `cwd` is the folder the agent works in. A relative
+ * path is counted from it.
+ */
+export function ruleOnEdits(files: readonly string[], cwd: string): Ruling {
+  const paths = [...new Set(files.map((file) => protectedPath(file, cwd)).filter((path) => path !== undefined))];
+  return paths.length === 0 ? PASS : { kind: 'ask', ...aboutProtected(paths) };
 }

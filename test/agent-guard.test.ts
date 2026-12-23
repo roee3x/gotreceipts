@@ -59,6 +59,27 @@ test('a bare "gh pr merge" is stopped, however it is written', () => {
   }
 });
 
+test('a Unix shell that gets its line through options written together, such as "bash -lc", is looked into too', () => {
+  // Codex starts its shell as "bash -lc". A shell takes "-c" together with its other one-letter options.
+  for (const line of [
+    'bash -lc "gh pr merge 5"',
+    "sh -ec 'gh pr merge 5'",
+    'zsh -ilc "cd x && gh pr merge 5"',
+    'bash -cl "gh pr merge 5"',
+    'bash -l -c "gh pr merge 5"',
+    '/bin/bash -lc "gh pr merge 5"',
+    'bash -lc "bash -lc \'gh pr merge 5\'"',
+  ]) {
+    assert.equal(forbiddenCommand(line), 'gh-pr-merge', line);
+  }
+  assert.equal(forbiddenCommand('bash -lc "git push --no-verify"'), 'push-no-verify');
+  assert.equal(forbiddenCommand('bash -lc "gotreceipts uninstall"'), 'uninstall');
+
+  for (const line of ['bash -lc "npm test"', 'bash -lc "gh pr view 5"', 'bash -x build.sh', 'echo -lc "gh pr merge 5"', 'bash --login -c "npm test"']) {
+    assert.equal(forbiddenCommand(line), undefined, line);
+  }
+});
+
 test('the same merge asked for through "gh api" is stopped', () => {
   for (const line of [
     'gh api -X PUT repos/owner/repo/pulls/5/merge',

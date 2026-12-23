@@ -223,29 +223,46 @@ const RULES: readonly Rule[] = [
 ];
 
 /**
- * The shells that take a whole command line as one word, and the option that introduces it.
+ * True for the option after which a Unix shell takes a command line: "-c", also when it is
+ * written together with other one-letter options, as in "bash -lc" and "sh -ec". Codex
+ * starts its shell that way. The option is given in small letters.
+ *
+ * A word such as "-check" is taken for one too. Then the words after it are looked into, and
+ * that can only stop a line that also holds a forbidden command. Too wide is the safe side.
+ */
+function unixShellLine(option: string): boolean {
+  return /^-[a-z]*c[a-z]*$/.test(option);
+}
+
+function oneOf(...options: readonly string[]): (option: string) => boolean {
+  return (option) => options.includes(option);
+}
+
+/**
+ * The shells that take a whole command line as one word, and how each tells the option that
+ * introduces it.
  *
  * It is a Map and not a plain object, because it is looked up by a word of the shell line. A
  * plain object also answers to the names every object inherits, such as "constructor", and
  * would take such a word for a shell.
  */
-const NESTED: ReadonlyMap<string, readonly string[]> = new Map([
-  ['sh', ['-c']],
-  ['bash', ['-c']],
-  ['zsh', ['-c']],
-  ['dash', ['-c']],
-  ['pwsh', ['-c', '-command']],
-  ['powershell', ['-c', '-command']],
-  ['cmd', ['/c', '/k']],
+const NESTED: ReadonlyMap<string, (option: string) => boolean> = new Map([
+  ['sh', unixShellLine],
+  ['bash', unixShellLine],
+  ['zsh', unixShellLine],
+  ['dash', unixShellLine],
+  ['pwsh', oneOf('-c', '-command')],
+  ['powershell', oneOf('-c', '-command')],
+  ['cmd', oneOf('/c', '/k')],
 ]);
 /** How many shells inside shells are looked into. */
 const DEEPEST = 3;
 
 /** The command line a shell is given to run, when `word` starts such a shell: bash -c "...". */
 function lineGivenToAShell(word: string, rest: readonly string[]): string | undefined {
-  const options = NESTED.get(programName(word));
-  if (options === undefined) return undefined;
-  const at = rest.findIndex((each) => options.includes(each.toLowerCase()));
+  const takesALine = NESTED.get(programName(word));
+  if (takesALine === undefined) return undefined;
+  const at = rest.findIndex((each) => takesALine(each.toLowerCase()));
   // After the option, the rest is the command line: one quoted word for a Unix shell, several for the others.
   const inner = at === -1 ? '' : rest.slice(at + 1).join(' ');
   return inner === '' ? undefined : inner;

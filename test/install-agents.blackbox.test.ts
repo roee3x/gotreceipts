@@ -46,7 +46,7 @@ test('on a machine with no coding agent, install writes the push hook only, and 
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /^ {2}coding agents: none found on this machine or in this project$/m);
   assert.match(result.stdout, /^ {4}To set one up anyway: gotreceipts install --agent <name>$/m);
-  assert.match(result.stdout, /^ {4}Names: claude-code, or "all" for every one of them$/m);
+  assert.match(result.stdout, /^ {4}Names: claude-code, codex, or "all" for every one of them$/m);
   assert.match(result.stdout, /git pre-push hook: written/);
   assert.doesNotMatch(result.stdout, /Claude Code hook|Claude Code skill/);
   assert.equal(existsSync(join(repo, '.claude')), false, 'no file for an agent that is not here');
@@ -93,8 +93,9 @@ test('"--agent all" takes every agent the tool knows', (t) => {
 
   const result = on(NO_AGENT, repo, 'install', '--agent', 'all');
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /^ {2}coding agents: Claude Code, every one the tool knows$/m);
+  assert.match(result.stdout, /^ {2}coding agents: Claude Code, Codex, every one the tool knows$/m);
   assert.equal(existsSync(join(repo, SETTINGS)), true);
+  assert.equal(lastLine(result.stdout), 'VERDICT: PASS (the push hook and the hooks of Claude Code and Codex are in place)');
 });
 
 test('an agent the tool does not know is refused by name, and nothing is written', (t) => {
@@ -102,7 +103,7 @@ test('an agent the tool does not know is refused by name, and nothing is written
 
   const result = on(WITH_CLAUDE_CODE, repo, 'install', '--agent', 'copilot');
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /gotreceipts install: CANNOT RUN: the tool knows no agent named "copilot"\. Names: claude-code, or "all" for every one of them/);
+  assert.match(result.stderr, /gotreceipts install: CANNOT RUN: the tool knows no agent named "copilot"\. Names: claude-code, codex, or "all" for every one of them/);
   assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), false);
   assert.equal(existsSync(join(repo, SETTINGS)), false);
 });
