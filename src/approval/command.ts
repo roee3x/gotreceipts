@@ -10,7 +10,7 @@ import { differingFiles, git, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
 import { pullRequestNow, pullRequestNumber, targetOf, whyNotOpen } from '../merge/target.ts';
 import { commitAskedFor, readOptions } from '../options.ts';
-import { knownTarget, type PolicySource, type Target } from '../policy/committed.ts';
+import { targetNow, type PolicySource, type Target } from '../policy/committed.ts';
 import { isProtectedPath, type Policy } from '../policy/policy.ts';
 import { countOf } from '../travel/receipt.ts';
 import { pickRemote, sendReceipts } from '../travel/remote.ts';
@@ -45,7 +45,8 @@ export const APPROVE_USAGE = [
   '',
   'Which commit, into which branch:',
   '  [commit] --for <branch>  This commit (the one that is checked out, when none is named)',
-  '                           into this branch',
+  '                           into this branch. The remote is asked where the branch is now.',
+  '                           When it gives no answer, the screen says so in a line of its own',
   '  --pr <number>            The head commit of this pull request into its target branch.',
   '                           GitHub is asked, through the "gh" tool',
   '',
@@ -86,6 +87,8 @@ interface Subject {
   readonly target: Target;
   /** The remote the pull request lives on, when the approval was asked for by its number. */
   readonly remote: string | undefined;
+  /** Set when the target is what this clone remembers of the branch, because the remote gave no answer. It says why. */
+  readonly notFromTheRemote: string | undefined;
 }
 
 type SubjectChoice = ({ readonly ok: true } & Subject) | { readonly ok: false; readonly reason: string };
@@ -104,17 +107,29 @@ function subjectOfPullRequest(root: string, typed: string): SubjectChoice {
 
   const found = targetOf(root, pullRequest);
   if (!found.ok) return no(found.reason);
-  return { ok: true, commit: pullRequest.headRefOid, branch: pullRequest.baseRefName, target: found.target, remote: found.remote };
+  return {
+    ok: true,
+    commit: pullRequest.headRefOid,
+    branch: pullRequest.baseRefName,
+    target: found.target,
+    remote: found.remote,
+    notFromTheRemote: undefined,
+  };
 }
 
-/** A commit that was named, or the one that is checked out, into a branch as this clone last saw it. */
+/**
+ * A commit that was named, or the one that is checked out, into a branch that was named. As
+ * with a pull request, the branch is asked from the remote itself. A remote that gives no
+ * answer does not stop an owner from signing: then the screen says what it goes by.
+ */
 function subjectNamed(root: string, named: string | undefined, branch: string | undefined): SubjectChoice {
   if (branch === undefined) {
     return { ok: false, reason: 'say which branch the commit is approved into: --for <branch>, or name a pull request with --pr' };
   }
   const asked = commitAskedFor(root, named);
   if (!asked.ok) return asked;
-  return { ok: true, commit: asked.commit, branch, target: knownTarget(root, branch), remote: undefined };
+  const { target, notFromTheRemote } = targetNow(root, branch);
+  return { ok: true, commit: asked.commit, branch, target, remote: undefined, notFromTheRemote };
 }
 
 // --- 2. what is shown before anything is signed ---
@@ -291,6 +306,12 @@ export async function approveCommand(args: readonly string[], io: Io): Promise<E
   const title = git(['log', '-1', '--format=%s', commit], root).stdout.trim();
   io.out(`gotreceipts approve: commit ${shortCommit} into "${branch}"`);
   say(`commit: ${shortCommit} ${title}`);
+  // Said before anything that rests on it: the policy, the need for an approval, the list of changes.
+  if (subject.notFromTheRemote !== undefined) {
+    say(
+      `NOT FROM THE REMOTE: ${subject.notFromTheRemote}. What is shown below is compared with "${branch}" as this clone last saw it, and that can be old`,
+    );
+  }
   for (const line of [...policyLines(source), ...standingLines(proof, branch), ...changeLines(root, policy, source, commit)]) say(line);
   say(`signers the policy lists: ${approval.signers.map((signer) => signer.name).join(', ')}`);
 

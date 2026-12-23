@@ -5,10 +5,12 @@
 // policy file to make its gate easier, and that must not help it.
 
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { commitFile, pushHook, pushLine, served, tryPush, type Served } from './helpers/scene.ts';
-import { addRemote, gitIn, head, installPushHook, lastLine, runCli, tempRepo, writeIn, type RunResult } from './helpers/temp-repo.ts';
+import { addRemote, gitIn, head, installPushHook, lastLine, runCli, tempFolder, tempRepo, writeIn, type RunResult } from './helpers/temp-repo.ts';
 
 const TIERS = [
   { branch: 'feature/*', level: 'G0' },
@@ -255,6 +257,85 @@ test('when the clone does not hold the commit the remote is at, the hook cannot 
   assert.equal(push.status, 2);
   assert.match(push.stderr, /CANNOT CHECK: main: "main" on the remote is at commit ccccccc, which this clone does not hold/);
   assert.match(push.stderr, /Run "git fetch" and push again/);
+});
+
+// --- a clone that does not hold the target branch ---
+
+/** Makes the clone forget where main is on the remote. A clone that downloaded one commit never knew it. */
+function forgetMain(repo: string): void {
+  assert.equal(gitIn(repo, 'update-ref', '-d', 'refs/remotes/origin/main').status, 0);
+}
+
+/**
+ * A second clone that downloaded feature/thing alone, and one commit of it. That is what a job
+ * in CI holds after a plain checkout: the commit to judge, and not the branch it wants to enter.
+ */
+function cloneOfOneBranch(t: TestContext, s: Served): string {
+  assert.equal(gitIn(s.repo, 'push', '--quiet', 'origin', 'feature/thing').status, 0);
+  const clone = tempFolder(t, 'one-branch');
+  // As an address and not as a folder: git cuts the history short only when it is asked that way.
+  const address = pathToFileURL(s.remote).href;
+  const cloned = gitIn(clone, 'clone', '--quiet', '--depth', '1', '--single-branch', '--branch', 'feature/thing', address, '.');
+  assert.equal(cloned.status, 0, cloned.stderr);
+  assert.notEqual(gitIn(clone, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main').status, 0, 'it never saw main');
+  return clone;
+}
+
+test('in a clone that lacks the target branch, "verify" does not judge a commit by the policy the commit brought', (t) => {
+  const s = scene(t);
+  commitPolicy(s.repo, LOOSE);
+  const ci = cloneOfOneBranch(t, s);
+  // With --level, the gate runs the easier policy the commit brought. It passes, and writes a record.
+  const own = runCli(ci, ['gate', '--level', 'G1']);
+  assert.equal(own.status, 0, own.stdout + own.stderr);
+
+  // The remote holds main. Only this clone does not. That is not a new branch.
+  const verify = runCli(ci, ['verify', '--for', 'main']);
+  assert.equal(verify.status, 2, verify.stdout + verify.stderr);
+  assert.equal(verify.stdout, '');
+  assert.ok(
+    verify.stderr.includes(
+      'CANNOT RUN: the remote "origin" holds "main", and this clone does not know it. Fetch it first: git fetch origin main:refs/remotes/origin/main',
+    ),
+    verify.stderr,
+  );
+
+  // The advice works as it is typed. Then the policy on main counts, and the record does not fit it.
+  assert.equal(gitIn(ci, 'fetch', '--quiet', 'origin', 'main:refs/remotes/origin/main').status, 0);
+  const after = runCli(ci, ['verify', '--for', 'main']);
+  assert.equal(after.status, 1, after.stdout + after.stderr);
+  assert.match(after.stdout, new RegExp(`policy: the one on origin/main, at commit ${s.base.slice(0, 7)}`));
+  assert.match(after.stdout, /it was made under a different policy than the current one/);
+});
+
+test('when the remote cannot say whether it holds the branch, "verify" cannot run', (t) => {
+  const s = scene(t);
+  commitPolicy(s.repo, LOOSE);
+  assert.equal(runCli(s.repo, ['gate', '--level', 'G1']).status, 0);
+  forgetMain(s.repo);
+  assert.equal(gitIn(s.repo, 'remote', 'set-url', 'origin', join(s.remote, 'not-here')).status, 0);
+
+  const verify = runCli(s.repo, ['verify', '--for', 'main']);
+  assert.equal(verify.status, 2, verify.stdout + verify.stderr);
+  assert.equal(verify.stdout, '');
+  assert.match(verify.stderr, /CANNOT RUN: this clone does not know "main", and the remote "origin" did not answer whether it holds it/);
+});
+
+test('a branch that no remote holds is a new one, and there the policy of the commit itself still counts', (t) => {
+  const s = scene(t);
+  assert.equal(runCli(s.repo, ['gate']).status, 0);
+
+  // The remote answers, and it holds no such branch.
+  const onRemote = runCli(s.repo, ['verify', '--for', 'feature/next']);
+  assert.equal(onRemote.status, 0, onRemote.stdout + onRemote.stderr);
+  assert.match(onRemote.stdout, /policy: the one in this commit, because "feature\/next" does not exist yet/);
+
+  // A repository with no remote has nobody to ask. A branch it does not know is a new one.
+  assert.equal(gitIn(s.repo, 'remote', 'remove', 'origin').status, 0);
+  const alone = runCli(s.repo, ['verify', '--for', 'main']);
+  assert.equal(alone.status, 1, alone.stdout + alone.stderr);
+  assert.match(alone.stdout, /policy: the one in this commit, because "main" does not exist yet/);
+  assert.match(alone.stdout, /its level is below G1/);
 });
 
 // --- seeing which policy counts ---

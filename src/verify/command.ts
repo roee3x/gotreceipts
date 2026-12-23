@@ -4,7 +4,7 @@ import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { currentBranch, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
 import { commitAskedFor, readOptions } from '../options.ts';
-import { knownTarget } from '../policy/committed.ts';
+import { knownTarget, whyNotANewBranch } from '../policy/committed.ts';
 import { chooseLevel, targetBranch } from '../policy/level.ts';
 
 export const VERIFY_USAGE = [
@@ -25,6 +25,10 @@ export const VERIFY_USAGE = [
   '  clone last saw it. What the commit did to its own copy of gotreceipts.json does not count.',
   '  With --level, or for a branch that does not exist yet, it is the policy in the commit itself.',
   '  Only a committed policy is read, never the file in the folder.',
+  '',
+  '  A branch that this clone does not know, and that a remote holds, is not a new branch. The',
+  '  remote is asked, and then the answer is "could not run", with the git command that fetches',
+  '  the branch. A job in CI needs the target branch in its clone.',
   '',
   'Options:',
   '  -h, --help        Show this help',
@@ -52,10 +56,19 @@ export async function verifyCommand(args: readonly string[], io: Io): Promise<Ex
   if (!asked.ok) return cannotRun(asked.reason);
   const { commit } = asked;
 
-  // The question. The branch is found the way this clone last saw it: "verify" works without a network.
+  // The question. The branch is found the way this clone last saw it: then "verify" needs no network.
   const checkedOut = currentBranch(root);
   const branch = targetBranch(options, checkedOut);
-  const rules = rulesFor(root, commit, branch === undefined ? undefined : knownTarget(root, branch));
+  const target = branch === undefined ? undefined : knownTarget(root, branch);
+
+  // A branch this clone does not know is a new one only when no remote holds it. Else the commit
+  // would be judged by the policy it brought, and that is the one answer this door must not give.
+  if (target !== undefined && target.commit === undefined) {
+    const notNew = whyNotANewBranch(root, target.branch);
+    if (notNew !== undefined) return cannotRun(notNew);
+  }
+
+  const rules = rulesFor(root, commit, target);
   if (!rules.ok) return cannotRun(...rules.errors);
 
   const chosen = chooseLevel(rules.policy, options, checkedOut);
