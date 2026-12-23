@@ -339,6 +339,8 @@ gotreceipts fetch <head commit of the pull request>
 gotreceipts verify <head commit> --for <target branch>
 ```
 
+The job needs the target branch in its clone, and not only the commit of the pull request. With `actions/checkout`, that is `fetch-depth: 0`. The commit is judged by the policy on the target branch, and a clone that does not hold that branch has no such policy to read. `verify` does not fall back to the policy the commit brought: it asks the remote, and when the remote holds the branch, the answer is "could not run", with the `git fetch` that brings it. In a passing job, the `policy:` line names the target branch.
+
 Make that job part of a check your branch rules require. Then the merge button on GitHub waits for the record, and for the signature where one is asked. The workflow of this repo is [`pull-request.yml`](.github/workflows/pull-request.yml).
 
 A pull request that needs a signature fails that job until it is signed. `gotreceipts approve --pr <number>` sends the approval, and then asks GitHub to start the failed runs of that commit again. GitHub does not start a run again while it is still going, so the command waits for such a run to end (for 30 minutes at most, or as long as `--wait <minutes>` says) and starts it again when it ended as failed. The approval is signed and sent before the waiting starts: Ctrl+C stops the waiting, and nothing else.

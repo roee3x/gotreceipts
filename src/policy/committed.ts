@@ -1,4 +1,4 @@
-import { branchRef, differingFiles, git, isAncestor, refCommit, remotes, shortId } from '../git.ts';
+import { branchRef, differingFiles, git, isAncestor, obtainCommit, refCommit, remoteRefCommit, remotes, shortId } from '../git.ts';
 import { policyId } from './hash.ts';
 import { parsePolicy } from './parse.ts';
 import { isProtectedPath, POLICY_FILE_NAME, type Policy } from './policy.ts';
@@ -41,21 +41,87 @@ export interface Target {
   readonly shown: string;
 }
 
+/** The names of the remotes, "origin" first. */
+function remotesOriginFirst(root: string): string[] {
+  const names = remotes(root).map((remote) => remote.name);
+  return [...names.filter((name) => name === 'origin'), ...names.filter((name) => name !== 'origin')];
+}
+
+/** The branch as this clone itself has it, with no remote in the picture. */
+function ownBranch(root: string, branch: string): Target {
+  return { branch, commit: refCommit(root, branchRef(branch)), shown: branch };
+}
+
 /**
  * Finds a branch the way this clone last saw it: as a remote has it, and only if no remote
  * has it, as it is here. Nothing is downloaded.
  *
- * This is for "gate" and "verify", which work without a network. The push hook and the merge
- * command do not use it: they get the commit of the target branch from the remote itself.
+ * This is for "gate" and "verify", which work without a network when the clone knows the
+ * branch. The push hook and the merge command do not use it: they get the commit of the target
+ * branch from the remote itself.
  */
 export function knownTarget(root: string, branch: string): Target {
-  const names = remotes(root).map((remote) => remote.name);
-  const originFirst = [...names.filter((name) => name === 'origin'), ...names.filter((name) => name !== 'origin')];
-  for (const remote of originFirst) {
+  for (const remote of remotesOriginFirst(root)) {
     const commit = refCommit(root, `refs/remotes/${remote}/${branch}`);
     if (commit !== undefined) return { branch, commit, shown: `${remote}/${branch}` };
   }
-  return { branch, commit: refCommit(root, branchRef(branch)), shown: branch };
+  return ownBranch(root, branch);
+}
+
+/**
+ * Says why a branch this clone does not know cannot be taken for a new one. Undefined when it
+ * can: the repository has no remote, or every remote answered that it holds no such branch.
+ *
+ * A branch that does not exist yet has no policy, so a commit that enters it is judged by the
+ * policy it brings. A clone that only lacks the branch must never get that answer: the commit
+ * would be judged by rules it wrote itself. A CI job that downloads one commit is such a clone.
+ * So each remote is asked, once. Nothing is downloaded.
+ */
+export function whyNotANewBranch(root: string, branch: string): string | undefined {
+  for (const remote of remotesOriginFirst(root)) {
+    const asked = remoteRefCommit(root, remote, branchRef(branch));
+    if (!asked.ok) return `this clone does not know "${branch}", and the remote "${remote}" did not answer whether it holds it`;
+    if (asked.commit !== undefined) {
+      // The whole name of where it goes, so that it also works in a clone that follows one branch only.
+      const fetch = `git fetch ${remote} ${branch}:refs/remotes/${remote}/${branch}`;
+      return `the remote "${remote}" holds "${branch}", and this clone does not know it. Fetch it first: ${fetch}`;
+    }
+  }
+  return undefined;
+}
+
+/** A branch, and why it was not asked from the remote when it was not. */
+export interface TargetNow {
+  readonly target: Target;
+  /** Set when the target is what this clone remembers, because the remote gave no answer. */
+  readonly notFromTheRemote: string | undefined;
+}
+
+/**
+ * Finds a branch as the remote has it now, with its newest commit downloaded.
+ *
+ * This is for "approve --for": what a person reads before signing is a comparison with this
+ * branch, so it must be the real one. A clone that has not fetched for a while remembers an
+ * older one, and anything that can write in the clone can move what it remembers.
+ *
+ * A remote that gives no answer does not stop the command: an owner can sign without a
+ * network. Then the branch is taken as the clone last saw it, and the caller is told why, to
+ * say it on the screen. A remote that answers "no such branch" is believed: what the clone
+ * remembers of it there is not used.
+ */
+export function targetNow(root: string, branch: string): TargetNow {
+  const remembered = (why: string): TargetNow => ({ target: knownTarget(root, branch), notFromTheRemote: why });
+
+  for (const remote of remotesOriginFirst(root)) {
+    const asked = remoteRefCommit(root, remote, branchRef(branch));
+    if (!asked.ok) return remembered(`the remote "${remote}" did not answer`);
+    if (asked.commit === undefined) continue;
+    if (!obtainCommit(root, remote, branchRef(branch), asked.commit)) {
+      return remembered(`the newest commit of "${branch}" could not be downloaded from "${remote}"`);
+    }
+    return { target: { branch, commit: asked.commit, shown: `${remote}/${branch}` }, notFromTheRemote: undefined };
+  }
+  return { target: ownBranch(root, branch), notFromTheRemote: undefined };
 }
 
 /** Where the policy that was used came from. */

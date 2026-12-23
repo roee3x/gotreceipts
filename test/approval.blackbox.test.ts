@@ -311,6 +311,48 @@ test('a change to a protected file needs an approval on every branch with a leve
   assert.equal(tryPush(s.repo, commit, 'develop', s.base).status, 0);
 });
 
+// --- what the owner is shown is compared with the branch as the remote has it ---
+
+test('"approve --for" compares with the branch as the remote has it now, not as the clone remembers it', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo, 'checks/extra.js', 'process.exit(0);\n');
+  // The clone's memory of develop is moved to the commit itself. Compared with that, nothing changes.
+  assert.equal(gitIn(s.repo, 'update-ref', 'refs/remotes/origin/develop', commit).status, 0);
+
+  const shown = approve(s.repo, s.owner, ['--for', 'develop'], 'no\n');
+  assert.equal(shown.status, 1, shown.stdout + shown.stderr);
+  assert.match(shown.stdout, new RegExp(`policy: the one on origin/develop, at commit ${s.base.slice(0, 7)}\n`));
+  assert.match(shown.stdout, /approval: needed, because it would change a protected file/);
+  assert.match(shown.stdout, /changes: 1 file is not the same as on origin\/develop\n {4}\[protected\] checks\/extra\.js\n/);
+  assert.doesNotMatch(shown.stdout, /NOT FROM THE REMOTE/);
+});
+
+test('when the remote does not answer, "approve --for" says in one line that it goes by what the clone remembers', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo, 'checks/extra.js', 'process.exit(0);\n');
+  assert.equal(gitIn(s.repo, 'remote', 'set-url', 'origin', join(s.remote, 'not-here')).status, 0);
+
+  // It still works: an owner without a network can sign. The line is above the changes and the question.
+  const approved = approve(s.repo, s.owner, ['--for', 'develop']);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  const said =
+    '\n  NOT FROM THE REMOTE: the remote "origin" did not answer. What is shown below is compared with "develop" as this clone last saw it, and that can be old\n';
+  assert.ok(approved.stdout.includes(said), approved.stdout);
+  assert.ok(approved.stdout.indexOf(said) < approved.stdout.indexOf('changes: 1 file is not the same as on origin/develop'), approved.stdout);
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${commit.slice(0, 7)} into "develop", by owner)`);
+});
+
+test('a branch the remote no longer holds is not taken from what the clone remembers of it', (t) => {
+  const s = scene(t);
+  gatedCommit(s.repo);
+  assert.equal(gitIn(s.remote, 'update-ref', '-d', 'refs/heads/develop').status, 0);
+  assert.equal(gitIn(s.repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/develop').status, 0, 'the clone still remembers it');
+
+  const shown = approve(s.repo, s.owner, ['--for', 'develop'], 'no\n');
+  assert.match(shown.stdout, /policy: the one in this commit, because "develop" does not exist yet\n/);
+  assert.doesNotMatch(shown.stdout, /NOT FROM THE REMOTE/);
+});
+
 test('the gate says early that the commit will need an approval, and still gives its own verdict', (t) => {
   const s = scene(t);
   writeIn(s.repo, 'checks/extra.js', 'process.exit(0);\n');
