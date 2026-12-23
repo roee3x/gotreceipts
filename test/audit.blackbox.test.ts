@@ -227,7 +227,8 @@ test('an entry whose signature cannot be checked is "not checked", and that is n
   const result = runCli(cloneOf(t, s.remote), ['audit', 'main', '--since', s.base], noTempFolder(t));
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.ok(result.stdout.includes(`  ${merge.slice(0, 7)} merged commit ${commit.slice(0, 7)}: NOT CHECKED`), result.stdout);
-  assert.match(result.stdout, /\n {6}could not be checked: the approval could not be checked: no temporary folder could be made: /);
+  // Said once: the line does not start with a second "could not be checked".
+  assert.match(result.stdout, /\n {6}the approval could not be checked: no temporary folder could be made: /);
   assert.equal(lastLine(result.stdout), 'VERDICT: NOT CHECKED (the entry into "main" could not be checked). That is never a pass.');
   assert.doesNotMatch(result.stdout, /VERDICT: PASS/);
 });
@@ -319,6 +320,8 @@ test('a merge of more than two lines of history counts by a record of its own, l
   assert.equal(without.status, 1, without.stdout + without.stderr);
   assert.ok(without.stdout.includes(`  ${merge.slice(0, 7)} pushed straight onto the branch (1 commit): NOT AS ASKED`), without.stdout);
   assert.match(without.stdout, /\n {6}more than two lines of history meet in this commit, so only a record of its own can count\n/);
+  // A squash or rebase merge never leaves a commit with three parents, so that hint is not given here.
+  assert.doesNotMatch(without.stdout, /squash/);
 
   gateAndSend(s.work);
   assert.equal(audit(t, s, ['develop', '--since', s.base]).status, 0);
@@ -353,11 +356,15 @@ test('a push that skipped the hook is named', (t) => {
   const result = audit(t, s, ['develop', '--since', s.base]);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.ok(result.stdout.includes(`  ${commit.slice(0, 7)} pushed straight onto the branch (1 commit): NOT AS ASKED`), result.stdout);
+  // A squash or rebase merge leaves a commit like this one, and the red answer says so.
+  assert.match(result.stdout, /\n {6}a squash or rebase merge shows like this too: the audit knows a merge commit and a push\n/);
 
   // The limit the help text states. Git does not write down when a push happened, so a record
   // that is made after the push cannot be told from one that was made before it.
   gateAndSend(s.work);
-  assert.equal(audit(t, s, ['develop', '--since', s.base]).status, 0);
+  const after = audit(t, s, ['develop', '--since', s.base]);
+  assert.equal(after.status, 0);
+  assert.doesNotMatch(after.stdout, /squash/);
 });
 
 // --- what landed is what was tested ---

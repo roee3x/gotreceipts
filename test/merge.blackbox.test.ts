@@ -162,6 +162,8 @@ test('with a valid record, the pull request is merged, pinned to the tested comm
   assert.match(result.stdout, /gh: Merged pull request #7/);
   assert.match(result.stdout, /merged as \w{7}, which holds exactly the tested files/);
   assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${s.head.slice(0, 7)} into main)`);
+  // A merge commit is what the audit knows, so there is nothing to say about the method.
+  assert.doesNotMatch(result.stdout, /method:/);
 
   assert.deepEqual(s.mergeRequests(), [['pr', 'merge', '7', '--merge', '--match-head-commit', s.head]]);
   assert.equal(commitAt(s.remote, 'refs/heads/main^{tree}'), commitAt(s.repo, `${s.head}^{tree}`));
@@ -333,6 +335,11 @@ test('the merge method and the commit message are handed on to GitHub', (t) => {
   assert.deepEqual(s.mergeRequests(), [
     ['pr', 'merge', '7', '--squash', '--match-head-commit', s.head, '--subject', 'one line', '--body', 'more words'],
   ]);
+  // What this method means for the audit is said before GitHub is asked, while it can still be stopped.
+  assert.match(
+    result.stdout,
+    /\n {2}method: squash\. The audit knows a merge commit and a push: it will show this merge as a push without a record\n {2}asking GitHub to merge commit /,
+  );
 });
 
 test('a missing or odd pull request number, or an unknown method, cannot run', (t) => {

@@ -32,6 +32,10 @@ export const AUDIT_USAGE = [
   'Through either door it also needs a valid signed approval, when the branch asks for one or a',
   'protected file changed.',
   '',
+  'The audit knows a merge commit and a push, and nothing else. A squash or rebase merge makes',
+  'new commits that do not name the commit that was tested. So it shows here as a push without',
+  'a record, also when "gotreceipts merge" made it.',
+  '',
   'For a merge, the record and the approval must have been made before the merge commit was.',
   'For a push that cannot be asked, because git does not write down when a push happened. There',
   'the question is asked as of the time the audit runs. So a record that is made after the push',
@@ -163,7 +167,8 @@ function approvalFound(approval: ApprovalDecision, door: Door): Judged {
       return { outcome: 'lacking', lines: [`approval: NONE THAT COUNTS (${why}). Needed because ${approval.reasons.join(', and ')}`] };
     }
     case 'cannot-check':
-      return unchecked(approvalNotChecked(approval.reason));
+      // That sentence says "could not be checked" itself, so it is not put behind those words again.
+      return { outcome: 'unchecked', lines: [approvalNotChecked(approval.reason)] };
   }
 }
 
@@ -227,6 +232,13 @@ interface Report extends Judged {
 const MANY_PARENTS = 'more than two lines of history meet in this commit, so only a record of its own can count';
 
 /**
+ * Said under a commit that is no merge and lacks what was asked. A squash or rebase merge leaves
+ * such a commit, also when "gotreceipts merge" made it and said MERGED: the new commit does not
+ * name the one that was tested, so there is nothing to find that record by.
+ */
+const ALSO_A_SQUASH = 'a squash or rebase merge shows like this too: the audit knows a merge commit and a push';
+
+/**
  * Judges the entry: one move of the branch, by its newest commit. `now` is the time the audit
  * runs, in milliseconds. It reads the remote and the repository, and prints nothing.
  */
@@ -258,7 +270,9 @@ function judgeEntry(root: string, remote: string, branch: string, entry: Entry, 
   const pushDoor = (): Judged => through('push', asking, entry.on, now);
   if (mergedIn === undefined) {
     const push = pushDoor();
-    return { outcome: push.outcome, what, lines: [...(entry.parents.length > 2 ? [MANY_PARENTS] : []), ...asked, ...push.lines] };
+    const manyParents = entry.parents.length > 2;
+    const hint = push.outcome === 'lacking' && !manyParents ? [ALSO_A_SQUASH] : [];
+    return { outcome: push.outcome, what, lines: [...(manyParents ? [MANY_PARENTS] : []), ...asked, ...push.lines, ...hint] };
   }
 
   // 3. A merge of two is asked at the merge door first. That door knows its time, so it is

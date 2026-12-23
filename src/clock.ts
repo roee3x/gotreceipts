@@ -31,9 +31,13 @@ export function shownAge(hours: number): string {
 }
 
 /** A time in UTC, written the one way this tool writes it: 2026-01-31T12:00:00.000Z. */
-export const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** True for a text that is written that way and is a real time: not the 31st of February. */
+/**
+ * True for a text that is written that way and that Node reads as a time: not a 13th month, not
+ * an hour 25. Node does read a day the month does not have, up to the 31st: the 31st of
+ * February is the 3rd of March to it. This tool writes its times itself, so it never writes one.
+ */
 export function isUtcTime(text: string): boolean {
   return UTC_TIME.test(text) && !Number.isNaN(Date.parse(text));
 }

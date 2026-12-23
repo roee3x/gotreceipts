@@ -1,4 +1,4 @@
-import { UTC_TIME } from '../clock.ts';
+import { isUtcTime } from '../clock.ts';
 import type { CheckResult, CheckStatus } from '../gate/run-checks.ts';
 import { isFullId } from '../git.ts';
 import { isObject } from '../json.ts';
@@ -117,9 +117,8 @@ export function parseRecord(text: string): RecordParse {
   if (typeof raw['policyId'] !== 'string' || !raw['policyId'].startsWith('sha256:')) return bad('policyId');
   if (raw['result'] !== 'pass' && raw['result'] !== 'fail') return bad('result');
   if (typeof raw['reason'] !== 'string') return bad('reason');
-  if (typeof raw['startedAt'] !== 'string' || !UTC_TIME.test(raw['startedAt'])) return bad('startedAt');
-  if (typeof raw['finishedAt'] !== 'string' || !UTC_TIME.test(raw['finishedAt'])) return bad('finishedAt');
-  if (Number.isNaN(Date.parse(raw['startedAt'])) || Number.isNaN(Date.parse(raw['finishedAt']))) return bad('finishedAt');
+  if (typeof raw['startedAt'] !== 'string' || !isUtcTime(raw['startedAt'])) return bad('startedAt');
+  if (typeof raw['finishedAt'] !== 'string' || !isUtcTime(raw['finishedAt'])) return bad('finishedAt');
   const checks = raw['checks'];
   if (!Array.isArray(checks) || !checks.every(isCheckResult)) return bad('checks');
   const platform = raw['platform'];

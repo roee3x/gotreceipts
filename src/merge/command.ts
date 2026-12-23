@@ -30,6 +30,10 @@ export const MERGE_USAGE = [
   'When that policy says "travel": true, the remote is first asked for records and approvals',
   'of the commit, and the ones that opened the door are sent to the remote before the merge.',
   '',
+  'With "squash" or "rebase", GitHub makes new commits that do not name the commit that was',
+  'tested. "gotreceipts audit" knows a merge commit and a push, so it shows such a merge as a',
+  'push without a record, and its run turns red. Keep the default where the audit runs.',
+  '',
   'Options:',
   '  --method <how>    merge (the default), squash or rebase',
   '  --subject <text>  The first line of the merge commit message',
@@ -38,7 +42,8 @@ export const MERGE_USAGE = [
   '',
   'It uses the GitHub command line tool, "gh", and the sign-in that tool already has.',
   '',
-  'Exit codes: 0 = merged as tested, 1 = refused, or merged but not as tested, 2 = the command could not run.',
+  'Exit codes: 0 = merged as tested, 1 = refused, or merged but not as tested,',
+  '2 = the command could not run, or it merged and could not compare the result.',
 ].join('\n');
 
 function isMergeMethod(text: string): text is MergeMethod {
@@ -238,7 +243,11 @@ export async function mergeCommand(args: readonly string[], io: Io): Promise<Exi
     if (travels) sendFirst(root, remote, commit, now, say);
   }
 
-  // 5. The merge, pinned to the commit that was checked.
+  // 5. The merge, pinned to the commit that was checked. Another method than a merge commit is
+  //    allowed, and what it costs is said first: the audit will not know this merge for one.
+  if (method !== 'merge' && testedTree !== undefined) {
+    say(`method: ${method}. The audit knows a merge commit and a push: it will show this merge as a push without a record`);
+  }
   say(`asking GitHub to merge commit ${shortCommit}, and no other`);
   const request = mergePullRequest(root, { number, commit, method, subject: options.subject, body: options.body });
   if (!request.ok) return refused('GitHub did not merge the pull request', [`GitHub said: ${request.error}`]);

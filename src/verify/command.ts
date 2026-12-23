@@ -1,5 +1,5 @@
 import { approvalAtTheDoor, proofOf, rulesFor } from '../door/judge.ts';
-import { approvalAdvice, approvalLines, approvalNotChecked, policyLines, recordButNoApproval, recordLines } from '../door/report.ts';
+import { approvalAdvice, approvalLines, approvalNotChecked, fetchAdvice, policyLines, recordButNoApproval, recordLines } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { currentBranch, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
@@ -91,9 +91,11 @@ export async function verifyCommand(args: readonly string[], io: Io): Promise<Ex
     io.out(`VERDICT: REFUSED (${record.summary})`);
     for (const line of advice) io.out(line);
     // The advice repeats how the level was asked for, so the gate reads the same policy as this did.
-    // It is the last line: the record is what the reader can make themselves.
+    // It comes after the approval's advice: the record is what the reader can make themselves.
+    // Where records travel, one more line follows: the record may be on the remote already.
     const how = options.level !== undefined ? ` --level ${options.level}` : options.for !== undefined ? ` --for ${options.for}` : '';
     io.out(`To make a record: gotreceipts gate${how}`);
+    if (rules.policy.travel === true) io.out(fetchAdvice(commit));
     return EXIT.REFUSED;
   }
   if (atTheDoor.is === 'unchecked') return cannotRun(approvalNotChecked(atTheDoor.reason));

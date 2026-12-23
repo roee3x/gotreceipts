@@ -54,6 +54,8 @@ These are the files that can change what the three commands do: which rules ruff
 
 The price: `pyproject.toml` usually holds the dependencies as well, so adding a package needs a signature.
 
+A file of fixed versions is not in the list: `requirements.txt`, or the lock file of the tool you install with. It is the file that decides which code gets installed. To protect it, add its name to `protected`, for example `"requirements*.txt"`. Then an update of a version needs a signature too.
+
 ## What it needs
 
 - Python, with the virtual environment of the project switched on.

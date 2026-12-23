@@ -185,6 +185,10 @@ That is the tool merging one of its own pull requests. Before it asks GitHub for
 
 Then it tells GitHub to merge that commit and no other. If the pull request changed in the meantime, GitHub refuses. After the merge, the tool compares what was merged with what was tested, and says so loudly when they differ.
 
+The third rule has a price. Every merge moves the target branch. So every other open pull request into that branch must then merge the target in, run the gate again and, where a signature is asked, be signed again.
+
+`--method squash` and `--method rebase` are there, and they cost something too. The audit (see [On the remote's side](#on-the-remotes-side)) knows a merge commit and a push. A squash or rebase merge shows there as a push without a record, and its run turns red.
+
 ### The agent
 
 An agent that is used to `gh pr merge` will reach for it. With the Claude Code hook installed, the command is stopped before it runs, and the agent reads this:
@@ -326,7 +330,7 @@ A record lives inside the `.git` folder of the clone that made it. With `"travel
 
 - On the remote they are kept under a name of their own, `refs/gotreceipts/<commit>`. That is not a branch and not a tag. A normal clone does not download it.
 - Nothing is believed because it was fetched. A fetched record is judged like one made in the clone. A fetched approval counts only when its signature is by a key the policy on the target branch lists.
-- What is sent is what the files hold. A record: the commit, the level, the checks with their commands and results, the times, and the system and Node version it ran on. An approval: the commit, the branch, the time, and the signature. On a public repository, all of it is public.
+- What is sent is what the files hold. A record: the commit, the level, the checks with their commands and results, the times, the system and Node version it ran on, the name of the branch that was checked out, the version of the tool and the id of the policy. An approval: the commit, the branch, the time, and the signature. On a public repository, all of it is public.
 
 ### On the remote's side
 
@@ -361,6 +365,8 @@ VERDICT: PASS (the entry into "version/0.3" had what the policy asked for)
 That is the first audit that ran in this repo's CI, on the merge of the pull request that was refused above. In between, the maintainer signed.
 
 The audit judges one move of a branch, by the policy the branch held before the move. The newest commit must have come in through the merge door or the push door: with a record that was made before the merge, and with an approval where one was needed. It stops nothing. A merge that went around the tool turns the run red. The workflow of this repo is [`audit.yml`](.github/workflows/audit.yml).
+
+The audit knows a merge commit and a push, and nothing else. A squash or rebase merge makes new commits that do not name the commit that was tested, so it shows as a push without a record, also when `gotreceipts merge` made it.
 
 A new branch often starts at a commit that entered another branch before: a version branch that is made at the newest commit of `main`. Nothing new entered then. When another branch of the remote once pointed to that commit and asks for at least as much, the audit judges the commit as the entry into that branch it was, and passes it only when that entry had its record and its approval.
 
@@ -402,6 +408,7 @@ One file, `gotreceipts.json`, at the top of the repository. It says which checks
 
 - `gotreceipts init` writes this file for a project it recognises. See [The stacks](#the-stacks).
 - A level also runs every check of the levels before it.
+- A branch gets the level of the first tier that fits its name. So the order of `tiers` counts, and a tier for `*`, which fits every branch, goes last. `gotreceipts policy` names a tier that stands below it.
 - A check can say what its output must show: a line that must appear, and a count that must reach a minimum. Exit code `0` alone is not trusted.
 - A setting the tool does not know is an error. It is never skipped in silence.
 - `protected`, `approval` and `travel` can be left out. Without a signer, nothing asks for a signature. The policy is still read from the target branch.
@@ -485,7 +492,7 @@ VERDICT: PASS (level G1, commit 89a75f3)
 3. Its level is the needed one, or a higher one.
 4. It was made under the policy that is on the target branch.
 5. It is still fresh: 24 hours, unless the policy says otherwise.
-6. No newer run of the same commit failed a check that the level needs. A flaky check cannot be re-run until it passes once.
+6. No newer run of the same commit failed a check that the level needs. A pass no longer counts once a newer run of the same commit failed. Running a failed gate again is allowed, and only its last result is kept.
 
 And where an approval is needed:
 
@@ -499,6 +506,8 @@ A gate that hides its limits is worse than no gate. `gotreceipts doctor` prints 
 
 - **`git push --no-verify`, typed by a person.** That option skips every git hook. Git is built that way.
 - **The merge button on GitHub**, or a merge by a command the agent hook does not know, such as a script or an alias. A required CI check that asks the door covers the button. The audit names such a merge afterwards.
+- **An agent that looks for a way around.** The agent hook knows a few spellings. An agent that looks for a way to switch the push hook off finds one. The audit names such a push afterwards.
+- **A guarded branch that is deleted on the remote and pushed again.** It counts as new, and a branch that is new on the remote is judged by the policy the pushed commit brings. Forbid deleting your guarded branches in the branch rules of the host.
 - **A clone where `gotreceipts install` never ran.** Hooks do not come with a clone.
 - **A record written by hand.** A record is a plain file inside the `.git` folder. It shows that an entry went through the tool. It is not protection against someone who forges it on purpose. An approval is a signature, and that cannot be made up.
 - **A key that is not kept well.** An approval made with a key that needs no passphrase, or that sits unlocked in the background, can be made by whatever runs on that machine. The signature is as strong as the key is kept.
@@ -508,6 +517,7 @@ A gate that hides its limits is worse than no gate. `gotreceipts doctor` prints 
 And on the remote's side:
 
 - **A pull request runs the CI files, and the tool, as the pull request itself has them.** One that edits them can take the door check out of its own run. The doors in the maintainer's clone still refuse it, because a change to the CI files is a change to a protected file. GitHub can also run the checks of a pull request with the files of the target branch. This repo does not do that yet.
+- **The audit of a merge runs the files that merge brought**: the workflow, and the tool. A merge that changes the audit is not caught by it.
 - **A check on GitHub belongs to a commit, and not to a pull request.** When the same commit is offered to two branches, they share the check. The merge command asks for each target on its own.
 - **A pull request from a fork cannot send records.** The maintainer runs the gate on that commit and sends the record.
 - **A private repository needs a sign-in for `gotreceipts fetch` in CI.**
@@ -533,7 +543,7 @@ The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the 
 
 ## Install
 
-It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`). Approvals need `ssh-keygen`, which comes with OpenSSH. Checks that run in a Docker image need Docker.
+It needs Node 22 or newer, and git. The merge command also needs the GitHub CLI (`gh`). Approvals need `ssh-keygen`, which comes with OpenSSH, version 8.2 or newer. Checks that run in a Docker image need Docker.
 
 ```
 npm install -g gotreceipts

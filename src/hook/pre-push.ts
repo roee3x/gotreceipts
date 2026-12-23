@@ -1,5 +1,15 @@
 import { approvalAtTheDoor, proofOf, withTier, type Proof } from '../door/judge.ts';
-import { approvalAdvice, approvalLines, approvalNotChecked, gateAdvice, ignoredLine, passedRecord, policyLines, policyWords } from '../door/report.ts';
+import {
+  approvalAdvice,
+  approvalLines,
+  approvalNotChecked,
+  fetchAdvice,
+  gateAdvice,
+  ignoredLine,
+  passedRecord,
+  policyLines,
+  policyWords,
+} from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { BRANCH_PREFIX, hasCommit, headCommit, isFullId, isNoCommit, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
@@ -256,6 +266,8 @@ export function prePush(input: string, io: Io, now: number, remote?: string): Ex
     const checkedOut = headCommit(root);
     io.out('To make a record:');
     for (const step of withoutRecord) io.out(`  ${gateAdvice(step.branch, step.commit, checkedOut)}`);
+    const mayBeOnTheRemote = withoutRecord.filter((step) => step.policy.travel === true).map((step) => step.commit);
+    for (const commit of new Set(mayBeOnTheRemote)) io.out(fetchAdvice(commit));
   }
   if (withoutApproval.length > 0) {
     for (const line of approvalAdvice(...withoutApproval)) io.out(line);

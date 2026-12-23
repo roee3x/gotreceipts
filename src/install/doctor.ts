@@ -305,6 +305,14 @@ function doesNotStop(inspection: Inspection): Point[] {
       '"gotreceipts audit", run in CI after each push, names such a merge afterwards.',
     ],
     ['Another coding agent than Claude Code, and Claude Code itself when its hook cannot run. That hook is early feedback, not a lock.'],
+    [
+      'An agent that looks for a way to switch the push hook off. The agent hook knows a few spellings, and such an agent finds another.',
+      '"gotreceipts audit" names such a push afterwards.',
+    ],
+    [
+      'A guarded branch that is deleted on the remote and pushed again. It counts as new, and a new branch is judged by the policy',
+      'the pushed commit brings. Forbid deleting your guarded branches in the branch rules of the host.',
+    ],
     ['A push from another clone. Hooks do not come with a clone: run "gotreceipts install" once in each.'],
     ['A record that someone wrote by hand inside the .git folder.'],
     locked
