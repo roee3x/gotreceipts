@@ -197,6 +197,17 @@ export function noPersonalGitSettings(t: TestContext): Record<string, string> {
   return { GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: folder };
 }
 
+/**
+ * An environment in which no temporary folder can be made: the place for them is a folder that
+ * is not there. The tool checks a signature in a temporary folder, so with this it cannot find
+ * out whether a signature is good. That is the case "could not check", made on any machine.
+ */
+export function noTempFolder(t: TestContext): Record<string, string> {
+  const missing = join(tempFolder(t, 'no-temp'), 'not-there');
+  // Node reads the place from TMPDIR on Linux and macOS, and from TEMP and TMP on Windows.
+  return { TMPDIR: missing, TEMP: missing, TMP: missing };
+}
+
 /** What git lists as changed or new in `repo`, one file per line. Empty when the folder is clean. */
 export function looseFiles(repo: string, extraEnv: Record<string, string> = {}): string {
   const result = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {

@@ -94,6 +94,33 @@ export function approvalOf(root: string, rules: Pick<Rules, 'policy' | 'source'>
   return judgeApproval(root, rules.policy, rules.source, ask.commit, ask.branch, ask.now);
 }
 
+/**
+ * What the answer of step 4 means at a door.
+ *
+ * A door lets a commit in only when this is "open". Every kind of answer is given its place
+ * here, once, for "verify", the push hook and "merge". An answer of a new kind does not
+ * compile until it has a place too, so it cannot get in by being what was left over.
+ */
+export type ApprovalAtTheDoor =
+  | { readonly is: 'open' }
+  /** An approval is needed, and there is none that counts. The door refuses. */
+  | { readonly is: 'lacking' }
+  /** Whether there is one could not be found out. The door has no answer, and that is never a pass. */
+  | { readonly is: 'unchecked'; readonly reason: string };
+
+export function approvalAtTheDoor(approval: ApprovalDecision): ApprovalAtTheDoor {
+  switch (approval.kind) {
+    case 'not-needed':
+    case 'not-locked':
+    case 'approved':
+      return { is: 'open' };
+    case 'refused':
+      return { is: 'lacking' };
+    case 'cannot-check':
+      return { is: 'unchecked', reason: approval.reason };
+  }
+}
+
 /** Steps 3 and 4: what `ask.commit` has to show, judged by `rules`. It reads, and changes nothing. */
 export function proofOf(root: string, rules: Pick<Rules, 'policy' | 'source'>, ask: Ask): Proof {
   return { ...recordOf(root, rules.policy, ask), approval: approvalOf(root, rules, ask) };

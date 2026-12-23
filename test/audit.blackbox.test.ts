@@ -19,6 +19,7 @@ import {
   head,
   installPushHook,
   lastLine,
+  noTempFolder,
   runCli,
   tempRepo,
   testKey,
@@ -209,6 +210,26 @@ test('into a branch that asks for an approval, an entry without a signature is n
     both.stdout,
   );
   assert.doesNotMatch(both.stdout, /NOT AS ASKED/);
+});
+
+test('an entry whose signature cannot be checked is "not checked", and that is never a pass', (t) => {
+  const s = scene(t);
+  const commit = commitFile(s.work, 'data.txt', 'signed\n');
+  assert.equal(runCli(s.work, ['gate', '--level', 'G0']).status, 0);
+  // With "travel", the record and the approval go to the remote as the owner signs.
+  const approved = runCli(s.work, ['approve', '--for', 'main', '--key', s.owner.file], {}, 'approve\n');
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  const merge = mergeInto(s, 'main', commit);
+
+  // Everything is in order: the same entry passes where the signature can be checked.
+  assert.equal(audit(t, s, ['main', '--since', s.base]).status, 0);
+
+  const result = runCli(cloneOf(t, s.remote), ['audit', 'main', '--since', s.base], noTempFolder(t));
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`  ${merge.slice(0, 7)} merged commit ${commit.slice(0, 7)}: NOT CHECKED`), result.stdout);
+  assert.match(result.stdout, /\n {6}could not be checked: the approval could not be checked: no temporary folder could be made: /);
+  assert.equal(lastLine(result.stdout), 'VERDICT: NOT CHECKED (the entry into "main" could not be checked). That is never a pass.');
+  assert.doesNotMatch(result.stdout, /VERDICT: PASS/);
 });
 
 test('a change to a protected file that entered without a signature is named, file by file', (t) => {

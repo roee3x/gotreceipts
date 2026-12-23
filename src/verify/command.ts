@@ -1,4 +1,4 @@
-import { proofOf, rulesFor } from '../door/judge.ts';
+import { approvalAtTheDoor, proofOf, rulesFor } from '../door/judge.ts';
 import { approvalAdvice, approvalLines, approvalNotChecked, policyLines, recordButNoApproval, recordLines } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { currentBranch, repoRoot, shortId } from '../git.ts';
@@ -70,7 +70,8 @@ export async function verifyCommand(args: readonly string[], io: Io): Promise<Ex
   io.out(`gotreceipts verify: commit ${shortCommit} needs level ${level}`);
   for (const line of [...policyLines(rules.source), ...recordLines(proof), ...approvalLines(approval)]) io.out(`  ${line}`);
 
-  const lacksApproval = approval.kind === 'refused' && branch !== undefined;
+  const atTheDoor = approvalAtTheDoor(approval);
+  const lacksApproval = atTheDoor.is === 'lacking' && branch !== undefined;
   const advice = lacksApproval ? approvalAdvice({ commit, branch }) : [];
 
   if (!record.ok) {
@@ -82,7 +83,7 @@ export async function verifyCommand(args: readonly string[], io: Io): Promise<Ex
     io.out(`To make a record: gotreceipts gate${how}`);
     return EXIT.REFUSED;
   }
-  if (approval.kind === 'cannot-check') return cannotRun(approvalNotChecked(approval.reason));
+  if (atTheDoor.is === 'unchecked') return cannotRun(approvalNotChecked(atTheDoor.reason));
   if (lacksApproval) {
     io.out(`VERDICT: REFUSED (${recordButNoApproval(commit, branch)})`);
     for (const line of advice) io.out(line);
