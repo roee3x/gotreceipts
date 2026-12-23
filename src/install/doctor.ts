@@ -50,6 +50,8 @@ export type AgentFinding =
   | { readonly state: 'installed' }
   /** The hook was written by an older version of the tool and is called for fewer tools of the agent. */
   | { readonly state: 'outdated' }
+  /** The hook is in the agent's file, and the file switches it off. `with` is what does it. */
+  | { readonly state: 'off'; readonly with: string }
   | { readonly state: 'broken'; readonly cli: string | undefined }
   | { readonly state: 'missing' }
   | { readonly state: 'unreadable'; readonly reason: string };
@@ -127,6 +129,7 @@ function inspectAgent(root: string, agent: Agent): AgentFinding {
   const state = agent.readHook(root);
   if (state.kind === 'none') return { state: 'missing' };
   if (state.kind === 'unreadable') return { state: 'unreadable', reason: state.reason };
+  if (state.kind === 'off') return { state: 'off', with: state.with };
   if (!isThere(state.cli)) return { state: 'broken', cli: state.cli };
   return { state: state.current ? 'installed' : 'outdated' };
 }
@@ -295,6 +298,8 @@ function agentLines({ agent, hook }: AgentReport): string[] {
         'it stops the merge commands, and it does not ask about edits of protected files',
         'run "gotreceipts install" to write it again',
       ];
+    case 'off':
+      return [`SWITCHED OFF: ${agent.hookFile} holds it with ${hook.with}`, 'run "gotreceipts install" to switch it on again'];
     case 'broken':
       return [
         hook.cli === undefined
@@ -505,13 +510,23 @@ export function verdictOf(inspection: Inspection): { readonly passed: boolean; r
 
 // --- printing ---
 
-/** The width of the column of names in the rows. */
+/** The width of the column of names in the rows, and the space a name has behind it at the least. */
 const NAME_WIDTH = 20;
+const AFTER_A_NAME = 2;
 
-function printRow(io: Io, [name, lines]: Row): void {
+/**
+ * The width for these rows. A name can be longer than the column: two agents that read the
+ * skill from one file are both in its name. Then the column is as wide as that name asks,
+ * for every row, so that no name runs into what is said about it.
+ */
+function widthFor(rows: readonly Row[]): number {
+  return Math.max(NAME_WIDTH, ...rows.map(([name]) => name.length + AFTER_A_NAME));
+}
+
+function printRow(io: Io, [name, lines]: Row, width: number): void {
   const [first = '', ...more] = lines;
-  io.out(`  ${name.padEnd(NAME_WIDTH)}${first}`);
-  for (const line of more) io.out(`${' '.repeat(NAME_WIDTH + 2)}${line}`);
+  io.out(`  ${name.padEnd(width)}${first}`);
+  for (const line of more) io.out(`${' '.repeat(width + 2)}${line}`);
 }
 
 function printList(io: Io, title: string, points: readonly Point[]): void {
@@ -524,7 +539,9 @@ function printList(io: Io, title: string, points: readonly Point[]): void {
 
 /** Prints what is enforced in this clone and, just as plainly, what is not. */
 export function printReport(io: Io, inspection: Inspection): void {
-  for (const row of rowsOf(inspection)) printRow(io, row);
+  const rows = rowsOf(inspection);
+  const width = widthFor(rows);
+  for (const row of rows) printRow(io, row, width);
   io.out('');
   printList(io, 'This clone stops:', stops(inspection));
   io.out('');

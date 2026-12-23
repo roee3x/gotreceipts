@@ -23,6 +23,12 @@ import { isCommitted, keepOutOfGit, removeEmptyFolders } from './local-file.ts';
 /** The words that mark an installed skill as written by this tool. A file without them is someone else's. */
 export const SKILL_MARKER = 'gotreceipts:managed-skill';
 
+/**
+ * The skill file of the agents that read the skills of a project from ".agents/skills", a
+ * folder no single agent owns. Codex and Antigravity both do.
+ */
+export const SHARED_SKILL_FILE = '.agents/skills/gotreceipts/SKILL.md';
+
 /** The skill as it ships with this tool, or undefined when the file is not where it belongs. */
 export function shippedSkill(): string | undefined {
   try {

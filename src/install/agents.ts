@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Agent } from './agent.ts';
+import { antigravity } from './antigravity.ts';
 import { claudeCode } from './claude-code.ts';
 import { codex } from './codex.ts';
 
@@ -16,7 +17,7 @@ import { codex } from './codex.ts';
  */
 
 /** The agents the tool knows, in the order they are reported. */
-export const AGENTS: readonly Agent[] = [claudeCode, codex];
+export const AGENTS: readonly Agent[] = [claudeCode, codex, antigravity];
 
 /** The word that stands for every agent the tool knows, after "--agent". */
 export const EVERY_AGENT = 'all';
@@ -30,12 +31,9 @@ export function agentNames(): string {
   return `${AGENTS.map((agent) => agent.name).join(', ')}, or "${EVERY_AGENT}" for every one of them`;
 }
 
-/** True when the agent has left one of its folders in the home folder of the user, or in the project. */
+/** True when the agent has left one of its marks in the home folder of the user, or in the project. */
 function isUsedHere(agent: Agent, home: string, root: string): boolean {
-  return (
-    agent.homeFolders.some((folder) => existsSync(join(home, folder))) ||
-    agent.projectFolders.some((folder) => existsSync(join(root, folder)))
-  );
+  return agent.homeMarks.some((mark) => existsSync(join(home, mark))) || agent.projectMarks.some((mark) => existsSync(join(root, mark)));
 }
 
 /** The agents that are used on this machine or in this project. */

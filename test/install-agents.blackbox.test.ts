@@ -22,6 +22,15 @@ const SKILL = '.claude/skills/gotreceipts/SKILL.md';
 const PUSH_HOOK_ONLY = 'VERDICT: PASS (the push hook is in place. No coding agent was found here)';
 const BOTH_HOOKS = 'VERDICT: PASS (the push hook and the Claude Code hook are in place)';
 
+/**
+ * Every agent the tool knows, in the order it reports them: as the names are typed, as they
+ * are listed, and as they stand in a sentence. This is the one place in the tests that spells
+ * out the whole list, so a new agent is added here and in the tests of its own.
+ */
+const NAMES = 'claude-code, codex, antigravity';
+const TITLES = 'Claude Code, Codex, Antigravity';
+const IN_A_SENTENCE = 'Claude Code, Codex and Antigravity';
+
 function on(machine: Record<string, string>, repo: string, ...args: string[]): RunResult {
   return runCli(repo, args, machine);
 }
@@ -46,7 +55,7 @@ test('on a machine with no coding agent, install writes the push hook only, and 
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /^ {2}coding agents: none found on this machine or in this project$/m);
   assert.match(result.stdout, /^ {4}To set one up anyway: gotreceipts install --agent <name>$/m);
-  assert.match(result.stdout, /^ {4}Names: claude-code, codex, or "all" for every one of them$/m);
+  assert.ok(result.stdout.includes(`\n    Names: ${NAMES}, or "all" for every one of them\n`), result.stdout);
   assert.match(result.stdout, /git pre-push hook: written/);
   assert.doesNotMatch(result.stdout, /Claude Code hook|Claude Code skill/);
   assert.equal(existsSync(join(repo, '.claude')), false, 'no file for an agent that is not here');
@@ -93,9 +102,9 @@ test('"--agent all" takes every agent the tool knows', (t) => {
 
   const result = on(NO_AGENT, repo, 'install', '--agent', 'all');
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /^ {2}coding agents: Claude Code, Codex, every one the tool knows$/m);
+  assert.ok(result.stdout.includes(`\n  coding agents: ${TITLES}, every one the tool knows\n`), result.stdout);
   assert.equal(existsSync(join(repo, SETTINGS)), true);
-  assert.equal(lastLine(result.stdout), 'VERDICT: PASS (the push hook and the hooks of Claude Code and Codex are in place)');
+  assert.equal(lastLine(result.stdout), `VERDICT: PASS (the push hook and the hooks of ${IN_A_SENTENCE} are in place)`);
 });
 
 test('an agent the tool does not know is refused by name, and nothing is written', (t) => {
@@ -103,7 +112,10 @@ test('an agent the tool does not know is refused by name, and nothing is written
 
   const result = on(WITH_CLAUDE_CODE, repo, 'install', '--agent', 'copilot');
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /gotreceipts install: CANNOT RUN: the tool knows no agent named "copilot"\. Names: claude-code, codex, or "all" for every one of them/);
+  assert.ok(
+    result.stderr.includes(`gotreceipts install: CANNOT RUN: the tool knows no agent named "copilot". Names: ${NAMES}, or "all" for every one of them`),
+    result.stderr,
+  );
   assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), false);
   assert.equal(existsSync(join(repo, SETTINGS)), false);
 });

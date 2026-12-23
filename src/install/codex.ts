@@ -1,5 +1,6 @@
 import type { Agent } from './agent.ts';
 import { installEntry, readEntry, uninstallEntry, type EntryPlace } from './hook-entry.ts';
+import { SHARED_SKILL_FILE } from './skill.ts';
 
 /**
  * Codex (OpenAI), as "install", "uninstall" and "doctor" see it.
@@ -27,6 +28,7 @@ import { installEntry, readEntry, uninstallEntry, type EntryPlace } from './hook
 const ENTRY: EntryPlace = {
   hook: 'codex',
   file: '.codex/hooks.json',
+  under: 'hooks',
   // The shell tool, and the one tool Codex changes files with. A file edit is always matched
   // as "apply_patch", whatever name a matcher uses for it.
   matcher: 'Bash|apply_patch',
@@ -35,10 +37,10 @@ const ENTRY: EntryPlace = {
 export const codex: Agent = {
   name: ENTRY.hook,
   title: 'Codex',
-  homeFolders: ['.codex'],
-  projectFolders: ['.codex'],
+  homeMarks: ['.codex'],
+  projectMarks: ['.codex'],
   hookFile: ENTRY.file,
-  skillFile: '.agents/skills/gotreceipts/SKILL.md',
+  skillFile: SHARED_SKILL_FILE,
   asksBeforeAnEdit: false,
   afterInstall: [
     'Codex runs a hook of a project only after you looked at it: start Codex in this project, type /hooks, and trust the hook.',

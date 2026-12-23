@@ -7,25 +7,34 @@ import type { Launcher } from './hook-script.ts';
 import { isCommitted, keepOutOfGit, removeEmptyFolders } from './local-file.ts';
 
 /**
- * One entry of this tool in a JSON file of hooks, in the form Claude Code introduced and
- * Codex took over: the entry tells the agent to call this tool before it uses certain tools.
+ * One entry of this tool in a JSON file of hooks: the entry tells the agent to call this tool
+ * before it uses certain tools.
  *
- * The part of the file this code reads and writes looks like this:
+ * Three agents keep their hooks in such a file, in two forms. In the form Claude Code
+ * introduced, and Codex took over, all hooks of the file are under one key:
  *
  *   { "hooks": { "PreToolUse": [
  *       { "matcher": "Bash|Edit", "hooks": [ { "type": "command", "command": "..." } ] }
  *   ] } }
  *
- * "PreToolUse" is a list of groups. A group names the tools it is for, and holds the entries
- * that are called for those tools. Everything else in the file belongs to the user and stays
- * exactly as it is.
+ * In the form of Antigravity every hook has a name, and the same thing is under the name:
+ *
+ *   { "gotreceipts": { "PreToolUse": [
+ *       { "matcher": "run_command", "hooks": [ { "type": "command", "command": "..." } ] }
+ *   ] } }
+ *
+ * Either way "PreToolUse" is a list of groups. A group names the tools it is for, and holds
+ * the entries that are called for those tools. So one piece of code reads and writes both
+ * forms: it is told which key the events are under. Everything else in the file belongs to
+ * the user and stays exactly as it is.
  *
  * The entry holds the path of the tool on this machine, like the git hook does. So it is
  * never written into a file that is committed, and a file it is written into is kept out of
  * git.
  *
  * Checked against the Claude Code settings and hooks reference on 2026-11-27, with Claude
- * Code 2.1.332, and against the Codex hooks page on 2026-12-23.
+ * Code 2.1.332, against the Codex hooks page on 2026-12-23, and against the Antigravity hooks
+ * page and its command-line program (agy 1.0.10) on 2026-12-23.
  */
 
 /** Where the entry of one agent goes. */
@@ -34,8 +43,15 @@ export interface EntryPlace {
   readonly hook: string;
   /** The file, relative to the top of the repository. */
   readonly file: string;
+  /** The key at the top of the file that the events are under: "hooks", or the name of the hook. */
+  readonly under: string;
   /** The tools of the agent the hook is called for, as the agent matches them. */
   readonly matcher: string;
+  /**
+   * The key next to the events that switches them off when it is false. Only a form with
+   * named hooks has one. Writing the entry takes the switch out, so the hook is on again.
+   */
+  readonly offSwitch?: string;
 }
 
 // --- the file ---
@@ -43,7 +59,7 @@ export interface EntryPlace {
 type Settings = { readonly ok: true; readonly settings: Json } | { readonly ok: false; readonly reason: string };
 
 /** Reads the file. A file that is not there is an empty one. A file this code cannot follow is not touched. */
-function readSettings(path: string): Settings {
+function readSettings(path: string, { under }: EntryPlace): Settings {
   if (!existsSync(path)) return { ok: true, settings: {} };
   let parsed: unknown;
   try {
@@ -52,10 +68,10 @@ function readSettings(path: string): Settings {
     return { ok: false, reason: 'it is not valid JSON' };
   }
   if (!isObject(parsed)) return { ok: false, reason: 'it does not hold a JSON object' };
-  const hooks = parsed['hooks'];
-  if (hooks !== undefined && !isObject(hooks)) return { ok: false, reason: 'its "hooks" entry is not an object' };
-  const before = isObject(hooks) ? hooks['PreToolUse'] : undefined;
-  if (before !== undefined && !Array.isArray(before)) return { ok: false, reason: 'its "hooks.PreToolUse" entry is not a list' };
+  const holder = parsed[under];
+  if (holder !== undefined && !isObject(holder)) return { ok: false, reason: `its "${under}" entry is not an object` };
+  const before = isObject(holder) ? holder['PreToolUse'] : undefined;
+  if (before !== undefined && !Array.isArray(before)) return { ok: false, reason: `its "${under}.PreToolUse" entry is not a list` };
   return { ok: true, settings: parsed };
 }
 
@@ -76,12 +92,12 @@ interface Group {
 }
 
 /** The one walk over the groups. Reading the state, adding the entry and taking it out all start here. */
-function groupsOf(settings: Json, hook: string): Group[] {
+function groupsOf(settings: Json, { hook, under }: EntryPlace): Group[] {
   // True for a hook entry that this tool wrote for this agent.
   const isOurs = (entry: unknown): entry is Json => isObject(entry) && isHookCommandLine(entry['command'], hook);
 
-  const hooks = settings['hooks'];
-  const groups: unknown[] = isObject(hooks) && Array.isArray(hooks['PreToolUse']) ? hooks['PreToolUse'] : [];
+  const holder = settings[under];
+  const groups: unknown[] = isObject(holder) && Array.isArray(holder['PreToolUse']) ? holder['PreToolUse'] : [];
   return groups.map((written) => {
     const entries: unknown[] = isObject(written) && Array.isArray(written['hooks']) ? written['hooks'] : [];
     return {
@@ -93,50 +109,59 @@ function groupsOf(settings: Json, hook: string): Group[] {
   });
 }
 
-function hasOurs(settings: Json, hook: string): boolean {
-  return groupsOf(settings, hook).some((group) => group.ours.length > 0);
+function hasOurs(settings: Json, place: EntryPlace): boolean {
+  return groupsOf(settings, place).some((group) => group.ours.length > 0);
 }
 
 /** The settings with every entry of this tool for this agent taken out, and everything else as it was. */
-function withoutOurs(settings: Json, hook: string): Json {
-  const hooks = settings['hooks'];
-  if (!isObject(hooks) || !Array.isArray(hooks['PreToolUse'])) return settings;
+function withoutOurs(settings: Json, place: EntryPlace): Json {
+  const holder = settings[place.under];
+  if (!isObject(holder) || !Array.isArray(holder['PreToolUse'])) return settings;
 
-  const groups = groupsOf(settings, hook).flatMap(({ written, ours, others }): unknown[] => {
+  const groups = groupsOf(settings, place).flatMap(({ written, ours, others }): unknown[] => {
     if (ours.length === 0 || !isObject(written)) return [written];
     // A group that only held our entry goes with it.
     return others.length === 0 ? [] : [{ ...written, hooks: others }];
   });
 
-  // A list that is empty afterwards goes too, and so does a "hooks" entry that is empty afterwards.
-  const nextHooks: Json = { ...hooks };
-  if (groups.length > 0) nextHooks['PreToolUse'] = groups;
-  else delete nextHooks['PreToolUse'];
+  // A list that is empty afterwards goes too.
+  const nextHolder: Json = { ...holder };
+  if (groups.length > 0) nextHolder['PreToolUse'] = groups;
+  else delete nextHolder['PreToolUse'];
 
+  // And so does the key the events were under, when nothing is left under it but its switch.
   const next: Json = { ...settings };
-  if (Object.keys(nextHooks).length > 0) next['hooks'] = nextHooks;
-  else delete next['hooks'];
+  if (Object.keys(nextHolder).some((key) => key !== place.offSwitch)) next[place.under] = nextHolder;
+  else delete next[place.under];
   return next;
 }
 
 /** The settings with one entry of this tool, in a group of its own at the end of the list. An older entry is replaced. */
 function withOurs(settings: Json, place: EntryPlace, commandLine: string): Json {
-  const cleaned = withoutOurs(settings, place.hook);
-  const hooks = isObject(cleaned['hooks']) ? cleaned['hooks'] : {};
-  const groups: unknown[] = Array.isArray(hooks['PreToolUse']) ? hooks['PreToolUse'] : [];
+  const cleaned = withoutOurs(settings, place);
+  const kept = cleaned[place.under];
+  const holder: Json = isObject(kept) ? { ...kept } : {};
+  // Writing the entry switches the hook on.
+  if (place.offSwitch !== undefined) delete holder[place.offSwitch];
+  const groups: unknown[] = Array.isArray(holder['PreToolUse']) ? holder['PreToolUse'] : [];
   const ours = { matcher: place.matcher, hooks: [{ type: 'command', command: commandLine, timeout: 10 }] };
-  return { ...cleaned, hooks: { ...hooks, PreToolUse: [...groups, ours] } };
+  return { ...cleaned, [place.under]: { ...holder, PreToolUse: [...groups, ours] } };
 }
 
 // --- what the agents ask ---
 
 export function readEntry(root: string, place: EntryPlace): AgentState {
-  const read = readSettings(join(root, place.file));
+  const read = readSettings(join(root, place.file), place);
   if (!read.ok) return { kind: 'unreadable', reason: read.reason };
 
-  const withOurEntry = groupsOf(read.settings, place.hook).filter((group) => group.ours.length > 0);
+  const withOurEntry = groupsOf(read.settings, place).filter((group) => group.ours.length > 0);
   const first = withOurEntry[0]?.ours[0];
   if (first === undefined) return { kind: 'none' };
+
+  const holder = read.settings[place.under];
+  if (place.offSwitch !== undefined && isObject(holder) && holder[place.offSwitch] === false) {
+    return { kind: 'off', with: `"${place.offSwitch}": false` };
+  }
   // This version writes one group, for the tools of the matcher. Anything else was written by another version.
   const current = withOurEntry.length === 1 && withOurEntry[0]?.matcher === place.matcher;
   return { kind: 'installed', cli: cliOfCommandLine(String(first['command']), place.hook), current };
@@ -149,10 +174,10 @@ export function installEntry(root: string, place: EntryPlace, launcher: Launcher
   if (isCommitted(root, place.file)) return { outcome: 'tracked' };
 
   const path = join(root, place.file);
-  const read = readSettings(path);
+  const read = readSettings(path, place);
   if (!read.ok) return { outcome: 'unreadable', reason: read.reason };
 
-  const had = hasOurs(read.settings, place.hook);
+  const had = hasOurs(read.settings, place);
   mkdirSync(dirname(path), { recursive: true });
   writeSettings(path, withOurs(read.settings, place, commandLine));
   return { outcome: had ? 'updated' : 'written', newlyExcluded: keepOutOfGit(root, place.file) };
@@ -164,11 +189,11 @@ export function installEntry(root: string, place: EntryPlace, launcher: Launcher
  */
 export function uninstallEntry(root: string, place: EntryPlace): AgentUninstall {
   const path = join(root, place.file);
-  const read = readSettings(path);
+  const read = readSettings(path, place);
   if (!read.ok) return 'unreadable';
-  if (!hasOurs(read.settings, place.hook)) return 'not-installed';
+  if (!hasOurs(read.settings, place)) return 'not-installed';
 
-  const next = withoutOurs(read.settings, place.hook);
+  const next = withoutOurs(read.settings, place);
   if (Object.keys(next).length === 0) {
     rmSync(path);
     removeEmptyFolders(root, place.file);
