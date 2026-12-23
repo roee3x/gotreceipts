@@ -45,6 +45,12 @@ export const GATE_USAGE = [
 /** How many changed files are written out before the rest is only counted. */
 const CHANGES_SHOWN = 10;
 
+/** The changed files as lines to print: the first ones by name, and the rest as a number. Used before the run and after it. */
+function changeLines(changes: readonly string[]): string[] {
+  const rest = changes.length - CHANGES_SHOWN;
+  return [...changes.slice(0, CHANGES_SHOWN).map((change) => `  ${change}`), ...(rest > 0 ? [`  ... and ${rest} more`] : [])];
+}
+
 function seconds(durationMs: number): string {
   return `${(durationMs / 1000).toFixed(1)} s`;
 }
@@ -150,8 +156,7 @@ export async function gateCommand(args: readonly string[], io: Io): Promise<Exit
   if (changes.length > 0) {
     io.err('gotreceipts gate: CANNOT RUN: there are uncommitted changes.');
     io.err('The result of a gate is a statement about one exact commit. Commit or stash first.');
-    for (const change of changes.slice(0, CHANGES_SHOWN)) io.err(`  ${change}`);
-    if (changes.length > CHANGES_SHOWN) io.err(`  ... and ${changes.length - CHANGES_SHOWN} more`);
+    for (const line of changeLines(changes)) io.err(line);
     return EXIT.CANNOT_RUN;
   }
 
@@ -272,7 +277,7 @@ export async function gateCommand(args: readonly string[], io: Io): Promise<Exit
   io.out('');
   if (changedDuringRun) {
     io.out('The commit or the files changed while the gate was running, so the result does not describe one commit.');
-    for (const change of (after ?? []).slice(0, CHANGES_SHOWN)) io.out(`  ${change}`);
+    for (const line of changeLines(after ?? [])) io.out(line);
   }
   if (!written) {
     // No receipt, no pass: a run that left no record is not a passed gate.

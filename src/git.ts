@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
+import { plainToShow } from './shown-text.ts';
+
 /**
  * Everything this tool asks of git, through git's own command line.
  * One place starts git on its own, because it needs what git prints as a stream: the build of
@@ -134,11 +136,105 @@ export function currentBranch(root: string): string | undefined {
 /**
  * Everything that differs from the last commit: changed, staged, deleted and new files.
  * Ignored files do not count. Returns undefined when git could not tell.
+ *
+ * Each entry is a line the way "git status" writes it in its short form: two marks, a space,
+ * and the name of the file.
+ *
+ * "git status" answers fast, and for one kind of file its fast answer can be wrong. So a file
+ * that it calls changed, and only changed in the folder, is asked about exactly: sameForGit.
  */
 export function uncommittedChanges(root: string): string[] | undefined {
-  const result = git(['status', '--porcelain', '--untracked-files=all'], root);
+  const result = git(['status', '--porcelain', '-z', '--untracked-files=all'], root);
   if (!result.ok) return undefined;
-  return result.stdout.split('\n').filter((line) => line.trim() !== '');
+  const entries = statusEntries(result.stdout);
+  const same = sameForGit(
+    root,
+    entries.filter((entry) => entry.marks === CHANGED_IN_THE_FOLDER).map((entry) => entry.path),
+  );
+  return entries.filter((entry) => !same.has(entry.path)).map((entry) => entry.line);
+}
+
+/** The marks of "git status" for a file git knows, with nothing staged, whose state in the folder differs. */
+const CHANGED_IN_THE_FOLDER = ' M';
+
+interface StatusEntry {
+  /** The two marks "git status" puts in front of a name. */
+  readonly marks: string;
+  readonly path: string;
+  /** The entry as one line to show. A name is shown so that it cannot add a line of its own. */
+  readonly line: string;
+}
+
+/** Reads what "git status --porcelain -z" printed: entries that end with a zero byte, with names as they are. */
+function statusEntries(output: string): StatusEntry[] {
+  const pieces = output.split('\0');
+  const entries: StatusEntry[] = [];
+  for (let index = 0; index < pieces.length; index += 1) {
+    const piece = pieces[index] ?? '';
+    // Two marks, a space, and a name of at least one character. The piece after the last zero byte is empty.
+    if (piece.length < 4) continue;
+    const marks = piece.slice(0, 2);
+    const path = piece.slice(3);
+    // A file that was renamed or copied has its old name in the piece that follows.
+    const from = /[RC]/.test(marks) ? pieces[(index += 1)] : undefined;
+    const shown = from === undefined ? plainToShow(path) : `${plainToShow(from)} -> ${plainToShow(path)}`;
+    entries.push({ marks, path, line: `${marks} ${shown}` });
+  }
+  return entries;
+}
+
+/** An ordinary file, as git names its kind: one that may be run as a program, or one that may not. */
+const ORDINARY_FILE = /^100(644|755)$/;
+
+/**
+ * Of the files "git status" calls changed, the ones that are not changed for git itself: a
+ * commit made now would store for them exactly what the last commit holds.
+ *
+ * "git status" is built to be fast. For a file whose size on the disk is not the size git
+ * noted, it says "changed" without reading the file. Where git translates line endings, as
+ * git for Windows does when it is installed, one text has two sizes: one inside git, one on
+ * the disk. A tool that writes such a file again, with the same text and other line endings,
+ * changes its size and nothing else.
+ *
+ * So git is asked the exact question for these files: which id would the file get if it were
+ * stored now, and is its kind still the same? The id is git's own measure of "the same
+ * content", and git works it out by the project's own settings. Where a project says that
+ * line endings are content, other line endings give another id.
+ *
+ * Every doubt falls on "changed": a name that cannot be asked about, a kind that is not an
+ * ordinary file, or an answer that does not fit the question.
+ */
+function sameForGit(root: string, paths: readonly string[]): ReadonlySet<string> {
+  const none = new Set<string>();
+  // The names are handed over one on a line, and a name that starts with a quote is read as a quoted one.
+  const askable = paths.filter((path) => !/[\n\r]/.test(path) && !path.startsWith('"'));
+  if (askable.length === 0) return none;
+
+  // What git holds for each file, and whether its kind changed: a file that may suddenly be run as a program, for one.
+  // Each entry is two pieces: ":<kind before> <kind now> <id git holds> <id now, not worked out> M", and the name.
+  const held = git(['diff-files', '--raw', '--no-abbrev', '-z'], root);
+  if (!held.ok) return none;
+  const idHeld = new Map<string, string>();
+  const pieces = held.stdout.split('\0');
+  for (let index = 0; index + 1 < pieces.length; index += 2) {
+    const [kindBefore, kindNow, id] = (pieces[index] ?? '').replace(/^:/, '').split(' ');
+    const path = pieces[index + 1] ?? '';
+    if (kindBefore !== undefined && kindBefore === kindNow && ORDINARY_FILE.test(kindBefore) && id !== undefined && isFullId(id)) {
+      idHeld.set(path, id);
+    }
+  }
+  const asked = askable.filter((path) => idHeld.has(path));
+  if (asked.length === 0) return none;
+
+  // The id each file would get if it were stored now, with the line endings translated the way git would.
+  const now = gitBytes(['hash-object', '--stdin-paths'], root, Buffer.from(`${asked.join('\n')}\n`));
+  const ids = now.stdout
+    .toString('utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  if (!now.ok || ids.length !== asked.length) return none;
+  return new Set(asked.filter((path, index) => ids[index] === idHeld.get(path)));
 }
 
 /**
