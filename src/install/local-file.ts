@@ -1,11 +1,12 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { appendFileSync, mkdirSync, rmdirSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { git } from '../git.ts';
 
 /**
  * Files that "gotreceipts install" writes into the working folder hold a path of this machine.
- * These two functions keep such a file out of every commit.
+ * The first two functions keep such a file out of every commit. The third tidies up after
+ * such a file was removed again.
  */
 
 /** True when the file is committed in this repository. `file` is relative to the top of it. */
@@ -26,4 +27,24 @@ export function keepOutOfGit(root: string, file: string): boolean {
   mkdirSync(dirname(exclude), { recursive: true });
   appendFileSync(exclude, `\n# Added by "gotreceipts install": this file holds a path of this machine.\n${file}\n`);
   return true;
+}
+
+/**
+ * Removes the folders a removed file was in, from the nearest one upwards, as long as they are
+ * empty. A folder that holds anything else stays, and so does everything above it. The top of
+ * the repository is never removed.
+ */
+export function removeEmptyFolders(root: string, file: string): void {
+  let folder = dirname(join(root, file));
+  for (;;) {
+    const inside = relative(root, folder);
+    if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) return;
+    try {
+      // Removes a folder only when it is empty.
+      rmdirSync(folder);
+    } catch {
+      return;
+    }
+    folder = dirname(folder);
+  }
 }

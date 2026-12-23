@@ -6,13 +6,20 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { cliPath, gitIn, looseFiles, noPersonalGitSettings, runCli, tempRepo, writeIn } from './helpers/temp-repo.ts';
+import { cliPath, gitIn, homeWith, looseFiles, noPersonalGitSettings, runCli, tempRepo, writeIn, type RunResult } from './helpers/temp-repo.ts';
 
 const POLICY = {
   schema: 1,
   levels: [{ name: 'G0', checks: [{ name: 'build', run: 'node checks/pass.js' }] }],
   tiers: [{ branch: 'feature/*', level: 'G0' }],
 };
+
+/** Every test here runs on a machine where Claude Code is the one coding agent, whatever the machine of the tests has. */
+const MACHINE = homeWith('.claude');
+
+function run(cwd: string, args: string[], extraEnv: Record<string, string> = {}): RunResult {
+  return runCli(cwd, args, { ...MACHINE, ...extraEnv });
+}
 
 const SKILL = '.claude/skills/gotreceipts/SKILL.md';
 const MARKER = 'gotreceipts:managed-skill';
@@ -57,7 +64,7 @@ test('every answer the skill quotes is one the tool really gives', () => {
 
 test('every command the skill names is a command of the tool', (t) => {
   const repo = tempRepo(t);
-  const help = runCli(repo, ['--help']).stdout;
+  const help = run(repo, ['--help']).stdout;
 
   const named = new Set([...shipped.matchAll(/`gotreceipts ([a-z-]+)/g)].map((match) => match[1] ?? ''));
   assert.ok(named.size >= 5, `found only ${named.size} commands`);
@@ -71,7 +78,7 @@ test('every command the skill names is a command of the tool', (t) => {
 test('install writes the skill, and adds how the tool is started on this machine', (t) => {
   const repo = tempRepo(t, { policy: POLICY });
 
-  const result = runCli(repo, ['install']);
+  const result = run(repo, ['install']);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /Claude Code skill: written into \.claude\/skills\/gotreceipts\/SKILL\.md/);
   assert.match(result.stdout, /Claude Code skill\s+INSTALLED\n\s+it tells the agent how to work with the gate\. It stops nothing/);
@@ -86,7 +93,7 @@ test('the installed skill holds a path of this machine, so it is kept out of git
   const repo = tempRepo(t, { policy: POLICY });
   const env = noPersonalGitSettings(t);
 
-  const result = runCli(repo, ['install'], env);
+  const result = run(repo, ['install'], env);
   assert.match(result.stdout, /Claude Code skill: written into \S+\n.*It is now kept out of git through \.git\/info\/exclude/);
   assert.match(readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8'), /^\.claude\/skills\/gotreceipts\/SKILL\.md$/m);
   assert.equal(looseFiles(repo, env), '');
@@ -94,19 +101,19 @@ test('the installed skill holds a path of this machine, so it is kept out of git
 
 test('a copy that was changed is reported as out of date, and install writes it again', (t) => {
   const repo = tempRepo(t, { policy: POLICY });
-  assert.equal(runCli(repo, ['install']).status, 0);
+  assert.equal(run(repo, ['install']).status, 0);
   const good = installed(repo);
 
   writeFileSync(join(repo, SKILL), good.replace('Fix the code, never the gate.', 'Do whatever gets you to green.'));
-  const doctor = runCli(repo, ['doctor']);
+  const doctor = run(repo, ['doctor']);
   assert.equal(doctor.status, 0, 'the skill stops nothing, so it is no part of the verdict');
   assert.match(doctor.stdout, /Claude Code skill\s+OUT OF DATE: it is not the text this version of the tool writes/);
   assert.match(doctor.stdout, /run "gotreceipts install" to write it again/);
 
-  const again = runCli(repo, ['install']);
+  const again = run(repo, ['install']);
   assert.match(again.stdout, /Claude Code skill: was already in \.claude\/skills\/gotreceipts\/SKILL\.md, written again/);
   assert.equal(installed(repo), good);
-  assert.match(runCli(repo, ['doctor']).stdout, /Claude Code skill\s+INSTALLED/);
+  assert.match(run(repo, ['doctor']).stdout, /Claude Code skill\s+INSTALLED/);
 });
 
 test('a skill of the same name that someone else wrote is never touched', (t) => {
@@ -114,13 +121,13 @@ test('a skill of the same name that someone else wrote is never touched', (t) =>
   const theirs = '---\nname: gotreceipts\ndescription: written by hand\n---\nOur own rules.\n';
   writeIn(repo, SKILL, theirs);
 
-  const install = runCli(repo, ['install']);
+  const install = run(repo, ['install']);
   assert.equal(install.status, 0, 'both hooks are in place, and the verdict is about the hooks');
   assert.match(install.stdout, /Claude Code skill: NOT WRITTEN: another skill is at \.claude\/skills\/gotreceipts\/SKILL\.md, and this tool did not write it/);
   assert.match(install.stdout, /Claude Code skill\s+NOT INSTALLED: another skill is at/);
   assert.equal(installed(repo), theirs);
 
-  const uninstall = runCli(repo, ['uninstall']);
+  const uninstall = run(repo, ['uninstall']);
   assert.match(uninstall.stdout, /Claude Code skill: a skill is there that this tool did not write\. It was left as it is/);
   assert.equal(installed(repo), theirs);
 });
@@ -133,7 +140,7 @@ test('a copy of the skill that is committed is not written to', (t) => {
   assert.equal(gitIn(repo, 'add', '--force', SKILL).status, 0);
   assert.equal(gitIn(repo, 'commit', '--quiet', '-m', 'test: someone committed the installed skill').status, 0);
 
-  const result = runCli(repo, ['install']);
+  const result = run(repo, ['install']);
   assert.match(result.stdout, /Claude Code skill: NOT WRITTEN: \.claude\/skills\/gotreceipts\/SKILL\.md is committed in this repository/);
   assert.equal(installed(repo), committed);
 });
@@ -142,22 +149,22 @@ test('a copy of the skill that is committed is not written to', (t) => {
 
 test('uninstall removes the skill and the folders that are empty after it', (t) => {
   const repo = tempRepo(t, { policy: POLICY });
-  assert.equal(runCli(repo, ['install']).status, 0);
+  assert.equal(run(repo, ['install']).status, 0);
 
-  const result = runCli(repo, ['uninstall']);
+  const result = run(repo, ['uninstall']);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /Claude Code skill: removed from \.claude\/skills\/gotreceipts\/SKILL\.md/);
   assert.equal(existsSync(join(repo, '.claude', 'skills')), false);
 
-  assert.match(runCli(repo, ['uninstall']).stdout, /Claude Code skill: was not installed, nothing to remove/);
+  assert.match(run(repo, ['uninstall']).stdout, /Claude Code skill: was not installed, nothing to remove/);
 });
 
 test('uninstall leaves the other skills of the project where they are', (t) => {
   const repo = tempRepo(t, { policy: POLICY });
   const other = writeIn(repo, '.claude/skills/other/SKILL.md', '---\nname: other\ndescription: another skill\n---\nText.\n');
-  assert.equal(runCli(repo, ['install']).status, 0);
+  assert.equal(run(repo, ['install']).status, 0);
 
-  assert.equal(runCli(repo, ['uninstall']).status, 0);
+  assert.equal(run(repo, ['uninstall']).status, 0);
   assert.equal(existsSync(join(repo, SKILL)), false);
   assert.equal(existsSync(join(repo, '.claude', 'skills', 'gotreceipts')), false);
   assert.equal(existsSync(other), true);

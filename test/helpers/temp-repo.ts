@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { TestContext } from 'node:test';
+import { after, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 export const cliPath = fileURLToPath(new URL('../../dist/cli.js', import.meta.url));
@@ -195,6 +195,22 @@ export function noPersonalGitSettings(t: TestContext): Record<string, string> {
   const empty = join(folder, 'gitconfig');
   writeFileSync(empty, '');
   return { GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: folder };
+}
+
+/**
+ * An environment in which the home folder of the user is a new one that holds only the folders
+ * named here. The tool finds a coding agent by the folder the agent keeps in the home folder,
+ * so this makes a machine with exactly these agents, whatever the machine of the tests has.
+ *
+ * The tool only looks into that folder and never writes there. So one such machine serves a
+ * whole test file: call this at the top of the file. The folder is removed when its tests end.
+ */
+export function homeWith(...folders: string[]): Record<string, string> {
+  const home = mkdtempSync(join(tmpdir(), 'gotreceipts-home-'));
+  after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  for (const folder of folders) mkdirSync(join(home, folder), { recursive: true });
+  // Node reads the home folder from HOME on Linux and macOS, and from USERPROFILE on Windows.
+  return { HOME: home, USERPROFILE: home };
 }
 
 /**

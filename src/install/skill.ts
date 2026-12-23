@@ -1,25 +1,24 @@
-import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startLine, type Launcher } from './hook-script.ts';
-import { isCommitted, keepOutOfGit } from './local-file.ts';
+import { isCommitted, keepOutOfGit, removeEmptyFolders } from './local-file.ts';
 
 /**
  * The skill: a short text that tells the coding agent how to work behind the gate. It ships
- * with the tool, in the folder "skills", and "gotreceipts install" puts a copy where Claude
- * Code looks for the skills of a project.
+ * with the tool, in the folder "skills", and "gotreceipts install" puts a copy where the
+ * agent looks for the skills of a project. Each agent names that place itself, and several
+ * agents can read the same one. So every function here is told which file it is about,
+ * relative to the top of the repository.
  *
  * The skill enforces nothing. The hooks and the merge command do that. The skill is there so
  * the agent knows what to run, and how to read a refusal, before it runs into one.
  *
- * Checked against the Claude Code skills reference on 2026-11-27, with Claude Code 2.1.332:
- * a project skill is the file .claude/skills/<name>/SKILL.md, with a name and a description
- * between two "---" lines at its top.
+ * A skill is the file <a folder of skills>/<name>/SKILL.md, with a name and a description
+ * between two "---" lines at its top. Checked against the Claude Code skills reference on
+ * 2026-11-27, with Claude Code 2.1.332.
  */
-
-/** The installed skill, relative to the top of the repository. */
-export const SKILL_FILE = '.claude/skills/gotreceipts/SKILL.md';
 
 /** The words that mark an installed skill as written by this tool. A file without them is someone else's. */
 export const SKILL_MARKER = 'gotreceipts:managed-skill';
@@ -54,8 +53,8 @@ export function skillText(shipped: string, launcher: Launcher): string {
   ].join('\n');
 }
 
-function readInstalled(root: string): string | undefined {
-  const path = join(root, SKILL_FILE);
+function readInstalled(root: string, file: string): string | undefined {
+  const path = join(root, file);
   return existsSync(path) ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n') : undefined;
 }
 
@@ -70,8 +69,8 @@ export type SkillState =
   /** The skill that ships with the tool could not be read. */
   | 'no-source';
 
-export function readSkillState(root: string, launcher: Launcher): SkillState {
-  const installed = readInstalled(root);
+export function readSkillState(root: string, file: string, launcher: Launcher): SkillState {
+  const installed = readInstalled(root, file);
   if (installed === undefined) return 'none';
   if (!installed.includes(SKILL_MARKER)) return 'foreign';
   const shipped = shippedSkill();
@@ -87,37 +86,29 @@ export type SkillInstall =
   | { readonly outcome: 'no-source' };
 
 /** Writes the skill into the project. A skill of the same name that someone else wrote is left alone. */
-export function installSkill(root: string, launcher: Launcher): SkillInstall {
+export function installSkill(root: string, file: string, launcher: Launcher): SkillInstall {
   const shipped = shippedSkill();
   if (shipped === undefined) return { outcome: 'no-source' };
 
-  const installed = readInstalled(root);
+  const installed = readInstalled(root, file);
   if (installed !== undefined && !installed.includes(SKILL_MARKER)) return { outcome: 'foreign' };
-  if (isCommitted(root, SKILL_FILE)) return { outcome: 'tracked' };
+  if (isCommitted(root, file)) return { outcome: 'tracked' };
 
-  const path = join(root, SKILL_FILE);
+  const path = join(root, file);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, skillText(shipped, launcher));
-  return { outcome: installed === undefined ? 'written' : 'updated', newlyExcluded: keepOutOfGit(root, SKILL_FILE) };
+  return { outcome: installed === undefined ? 'written' : 'updated', newlyExcluded: keepOutOfGit(root, file) };
 }
 
 export type SkillUninstall = 'removed' | 'not-installed' | 'not-ours';
 
-/** Removes the skill again, and the folders it was in when nothing else is in them. */
-export function uninstallSkill(root: string): SkillUninstall {
-  const installed = readInstalled(root);
+/** Removes the skill again, and the folders it was in when nothing else is in them. Other skills stay where they are. */
+export function uninstallSkill(root: string, file: string): SkillUninstall {
+  const installed = readInstalled(root, file);
   if (installed === undefined) return 'not-installed';
   if (!installed.includes(SKILL_MARKER)) return 'not-ours';
 
-  const path = join(root, SKILL_FILE);
-  rmSync(path);
-  for (const folder of [dirname(path), dirname(dirname(path))]) {
-    try {
-      // Removes a folder only when it is empty. Other skills stay where they are.
-      rmdirSync(folder);
-    } catch {
-      break;
-    }
-  }
+  rmSync(join(root, file));
+  removeEmptyFolders(root, file);
   return 'removed';
 }

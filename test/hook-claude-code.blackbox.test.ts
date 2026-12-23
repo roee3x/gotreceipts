@@ -80,7 +80,21 @@ test('a command with a word that every object answers to is let through like any
 
 test('input it cannot read is let through, with a note: this hook is early feedback, not the checkpoint', (t) => {
   const repo = tempRepo(t);
-  for (const input of ['', 'not json', '{}', '[]', JSON.stringify({ tool_name: 'Read', tool_input: { pattern: '*.ts' } })]) {
+  const unreadable = [
+    '',
+    'not json',
+    '{}',
+    '[]',
+    'null',
+    '42',
+    JSON.stringify({ tool_name: 'Read', tool_input: { pattern: '*.ts' } }),
+    // The command is where a command belongs, and it is not a text. The file is named, and its name is empty.
+    JSON.stringify({ tool_name: 'Bash', tool_input: 'gh pr merge 12' }),
+    JSON.stringify({ tool_name: 'Bash', tool_input: { command: 7 } }),
+    JSON.stringify({ tool_name: 'Bash', tool_input: { command: ['gh', 'pr', 'merge', '12'] } }),
+    JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: '' } }),
+  ];
+  for (const input of unreadable) {
     const result = hook(repo, input);
     assert.equal(result.status, 0, input);
     assert.equal(result.stdout, '', input);
@@ -185,6 +199,18 @@ test('a path is read the way the agent wrote it: relative, from a folder below, 
     edit(tmpdir(), join(repo, 'gotreceipts.json')),
   ]) {
     assert.equal(decision(hook(repo, input).stdout)['permissionDecision'], 'ask', input);
+  }
+});
+
+test('a call that names no folder, or an empty one, is counted from the folder the hook runs in', (t) => {
+  const repo = tempRepo(t, { policy: POLICY });
+  for (const call of [
+    { tool_name: 'Edit', tool_input: { file_path: 'gotreceipts.json' } },
+    { tool_name: 'Edit', cwd: '', tool_input: { file_path: 'gotreceipts.json' } },
+    { tool_name: 'Edit', cwd: 7, tool_input: { file_path: 'gotreceipts.json' } },
+  ]) {
+    const result = hook(repo, JSON.stringify(call));
+    assert.equal(decision(result.stdout)['permissionDecision'], 'ask', JSON.stringify(call));
   }
 });
 
