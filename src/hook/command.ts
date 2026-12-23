@@ -3,6 +3,7 @@ import type { Io } from '../main.ts';
 import { antigravityHook } from './antigravity.ts';
 import { claudeCodeHook } from './claude-code.ts';
 import { codexHook } from './codex.ts';
+import { openCodeHook } from './opencode.ts';
 import { prePush } from './pre-push.ts';
 
 export const HOOK_USAGE = [
@@ -25,6 +26,10 @@ export const HOOK_USAGE = [
   '  antigravity   Called by Antigravity before it runs a shell command or changes a file.',
   '                Stops the same commands. Before an edit of a protected file, it has',
   '                Antigravity ask the user, whatever was allowed there before.',
+  '  opencode      Called by the plugin this tool writes for OpenCode, before OpenCode runs a',
+  '                shell command or changes files. Stops the same commands. OpenCode cannot be',
+  '                made to ask its user, so an edit of a protected file goes on, and the user',
+  '                is shown a warning.',
   '',
   'The git hook blocks when it cannot check: "could not run" is never a pass.',
   'An agent hook is early feedback and lets a call through when it cannot read it.',
@@ -52,6 +57,7 @@ const HOOKS: ReadonlyMap<string, Hook> = new Map<string, Hook>([
   ['claude-code', (input, io) => claudeCodeHook(input, io)],
   ['codex', (input, io) => codexHook(input, io)],
   ['antigravity', (input, io) => antigravityHook(input, io)],
+  ['opencode', (input, io) => openCodeHook(input, io)],
 ]);
 
 export async function hookCommand(args: readonly string[], io: Io): Promise<ExitCode> {

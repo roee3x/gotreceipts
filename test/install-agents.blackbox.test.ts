@@ -27,9 +27,9 @@ const BOTH_HOOKS = 'VERDICT: PASS (the push hook and the Claude Code hook are in
  * are listed, and as they stand in a sentence. This is the one place in the tests that spells
  * out the whole list, so a new agent is added here and in the tests of its own.
  */
-const NAMES = 'claude-code, codex, antigravity';
-const TITLES = 'Claude Code, Codex, Antigravity';
-const IN_A_SENTENCE = 'Claude Code, Codex and Antigravity';
+const NAMES = 'claude-code, codex, antigravity, opencode';
+const TITLES = 'Claude Code, Codex, Antigravity, OpenCode';
+const IN_A_SENTENCE = 'Claude Code, Codex, Antigravity and OpenCode';
 
 function on(machine: Record<string, string>, repo: string, ...args: string[]): RunResult {
   return runCli(repo, args, machine);

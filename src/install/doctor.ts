@@ -466,7 +466,7 @@ function doesNotStop(inspection: Inspection): Point[] {
       ? []
       : [
           [
-            `${namesOf(warned)} changing a protected file with its edit tools. ${warned.length === 1 ? 'It' : 'Each'} cannot ask the user first, so the edit goes on, and the user is shown a warning.`,
+            `${namesOf(warned)} changing a protected file with ${warned.length === 1 ? 'its' : 'their'} edit tools. ${warned.length === 1 ? 'It' : 'They'} cannot ask the user first, so the edit goes on, and the user is shown a warning.`,
             atTheDoor,
           ],
         ]),
