@@ -506,3 +506,66 @@ test('the policy id changes when the meaning changes', () => {
   longerLife['record'].maxAgeHours = 9999;
   assert.notEqual(policyId(parseValid(longerLife)), base);
 });
+
+// --- the id, held still from one version of the tool to the next ---
+
+/** The smallest policy a project can have: every setting that has a default is left out. */
+const SMALL_POLICY_FILE = `{
+  "schema": 1,
+  "levels": [{ "name": "G0", "checks": [{ "name": "tests", "run": "npm test" }] }],
+  "tiers": [{ "branch": "main", "level": "G0" }]
+}
+`;
+
+/** A policy that uses every setting there is. The key is made up, and signs nothing. */
+const FULL_POLICY_FILE = String.raw`{
+  "schema": 1,
+  "levels": [
+    {
+      "name": "G0",
+      "checks": [
+        { "name": "build", "run": "npm run build" },
+        {
+          "name": "tests",
+          "run": "npm test",
+          "timeoutMinutes": 10,
+          "expect": { "output": "0 failed", "count": { "pattern": "(\\d+) passed", "atLeast": 5 } }
+        }
+      ]
+    },
+    { "name": "G1", "checks": [{ "name": "package", "run": "npm pack --dry-run", "where": "machine" }] }
+  ],
+  "tiers": [
+    { "branch": "feature/*", "level": "G0" },
+    { "branch": "main", "level": "G1", "needsApproval": true }
+  ],
+  "record": { "maxAgeHours": 12 },
+  "protected": [".github/workflows", "scripts/*.sh"],
+  "approval": {
+    "signers": [{ "name": "owner", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAnInventedKeyForOneTestItSignsNothing00000000" }],
+    "maxAgeHours": 48
+  },
+  "travel": true,
+  "docker": { "file": "ci/Dockerfile", "buildTimeoutMinutes": 20 }
+}
+`;
+
+function idOfFile(text: string): string {
+  const result = parsePolicy(text);
+  assert.ok(result.ok, result.ok ? '' : result.errors.join('\n'));
+  return policyId(result.policy);
+}
+
+/**
+ * A record counts only under the id the door works out for the policy. So when one of these
+ * two ids changes, every record that was made with an older version of the tool stops counting
+ * at the moment of the update, and the message blames a policy file that nobody touched.
+ *
+ * When this test fails, the reader gave an unchanged file a new meaning. Take that back. Or,
+ * when it is meant, write the new id here and say in the notes of the release that records
+ * made before the update have to be made again.
+ */
+test('an unchanged policy file has the same id in every version of the tool', () => {
+  assert.equal(idOfFile(SMALL_POLICY_FILE), 'sha256:d36210dafc4e9fe1a0a5fd2b0c4575f02e8d800db1268c49a84211e9efcd9906');
+  assert.equal(idOfFile(FULL_POLICY_FILE), 'sha256:5db78685fb1613daca0d3ebd67f299f819c720f4e56f7d703ee07b8749a8d85a');
+});

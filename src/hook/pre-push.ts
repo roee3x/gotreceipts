@@ -1,4 +1,4 @@
-import { proofOf, withTier, type Proof } from '../door/judge.ts';
+import { approvalAtTheDoor, proofOf, withTier, type Proof } from '../door/judge.ts';
 import { approvalAdvice, approvalLines, approvalNotChecked, gateAdvice, ignoredLine, passedRecord, policyLines, policyWords } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { BRANCH_PREFIX, hasCommit, headCommit, isFullId, isNoCommit, repoRoot, shortId } from '../git.ts';
@@ -220,9 +220,10 @@ export function prePush(input: string, io: Io, now: number, remote?: string): Ex
   //    push, like every other "could not check" of this hook.
   const seen = steps.map((step) => (step.kind === 'check' ? judge(root, step, now) : step));
   const judged = seen.filter((step) => step.kind === 'check');
-  const unchecked = judged.flatMap(({ branch, proof: { approval } }) =>
-    approval.kind === 'cannot-check' ? [`${branch}: ${approvalNotChecked(approval.reason)}`] : [],
-  );
+  const unchecked = judged.flatMap(({ branch, proof: { approval } }) => {
+    const atTheDoor = approvalAtTheDoor(approval);
+    return atTheDoor.is === 'unchecked' ? [`${branch}: ${approvalNotChecked(atTheDoor.reason)}`] : [];
+  });
   if (unchecked.length > 0) return cannotCheck(unchecked);
 
   // 3. Report, in the order git named the pushed things.
@@ -233,7 +234,7 @@ export function prePush(input: string, io: Io, now: number, remote?: string): Ex
   }
 
   const withoutRecord = judged.filter((step) => !step.proof.record.ok);
-  const withoutApproval = judged.filter((step) => step.proof.approval.kind === 'refused');
+  const withoutApproval = judged.filter((step) => approvalAtTheDoor(step.proof.approval).is === 'lacking');
 
   if (withoutRecord.length === 0 && withoutApproval.length === 0) {
     // 4. Send.

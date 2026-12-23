@@ -11,7 +11,7 @@ import { test, type TestContext } from 'node:test';
 import { checkSignature } from '../src/approval/ssh.ts';
 import { approvalText, newApproval } from '../src/approval/statement.ts';
 import { gatedCommit, ownerPolicy, served, tryPush, type Served } from './helpers/scene.ts';
-import { gitIn, lastLine, plantApproval, runCli, tempFolder, testKey, writeIn, type TestKey } from './helpers/temp-repo.ts';
+import { gitIn, lastLine, noTempFolder, plantApproval, runCli, tempFolder, testKey, writeIn, type TestKey } from './helpers/temp-repo.ts';
 
 /**
  * The shared policy with an owner: main asks for an approval of every commit, develop does
@@ -513,4 +513,33 @@ test('on a machine without ssh-keygen the signature cannot be checked, and that 
     kind: 'cannot-check',
     reason: 'the program "ssh-keygen" was not found. It comes with OpenSSH',
   });
+});
+
+test('when the signature cannot be checked, "verify" and the push hook say so, and neither lets the commit in', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo);
+  assert.equal(approve(s.repo, s.owner, ['--for', 'main']).status, 0);
+  // The approval is good: with nothing in the way, both doors let the commit in.
+  assert.equal(runCli(s.repo, ['verify', '--for', 'main']).status, 0);
+  assert.equal(tryPush(s.repo, commit, 'main', s.base).status, 0);
+
+  const cannot = noTempFolder(t);
+  const why = 'the approval could not be checked: no temporary folder could be made: ';
+
+  const verify = runCli(s.repo, ['verify', '--for', 'main'], cannot);
+  assert.equal(verify.status, 2, verify.stdout + verify.stderr);
+  assert.ok(verify.stderr.includes(`gotreceipts verify: CANNOT RUN: ${why}`), verify.stderr);
+  // What was found out is still shown. The verdict is not among it.
+  assert.match(verify.stdout, /G0 record, passed 0\.0 hours ago, under the current policy/);
+  assert.ok(verify.stdout.includes(`  ${why}`), verify.stdout);
+  assert.doesNotMatch(verify.stdout, /VERDICT/);
+
+  const pushed = tryPush(s.repo, commit, 'main', s.base, cannot);
+  assert.equal(pushed.status, 2, pushed.stdout + pushed.stderr);
+  assert.ok(pushed.stderr.includes(`gotreceipts pre-push: CANNOT CHECK: main: ${why}`), pushed.stderr);
+  assert.match(pushed.stderr, /The push is blocked\. A check that could not run is never treated as a pass\./);
+  assert.equal(pushed.stdout, '');
+
+  // A commit that needs no approval is not held up by it: nothing had to be checked.
+  assert.equal(runCli(s.repo, ['verify', '--for', 'develop'], cannot).status, 0);
 });

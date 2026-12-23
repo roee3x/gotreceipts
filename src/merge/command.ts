@@ -1,4 +1,4 @@
-import { proofOf, rulesFor, type Rules } from '../door/judge.ts';
+import { approvalAtTheDoor, proofOf, rulesFor, type Rules } from '../door/judge.ts';
 import { approvalAdvice, approvalLines, approvalNotChecked, gateAdvice, policyLines, recordButNoApproval, recordLines } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { branchRef, headCommit, mergedTree, obtainCommit, repoRoot, shortId, treeOf } from '../git.ts';
@@ -105,8 +105,9 @@ function checkBefore(root: string, rules: Rules, entering: Entering, now: number
 
   const { approval } = proof;
   for (const line of approvalLines(approval)) say(line);
-  if (approval.kind === 'cannot-check') return cannotRun(approvalNotChecked(approval.reason));
-  if (approval.kind === 'refused') return refused(recordButNoApproval(commit, base), ...approvalAdvice({ commit, branch: base }));
+  const atTheDoor = approvalAtTheDoor(approval);
+  if (atTheDoor.is === 'unchecked') return cannotRun(approvalNotChecked(atTheDoor.reason));
+  if (atTheDoor.is === 'lacking') return refused(recordButNoApproval(commit, base), ...approvalAdvice({ commit, branch: base }));
 
   return { kind: 'go', testedTree };
 }

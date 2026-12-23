@@ -20,6 +20,7 @@ import {
   gitIn,
   head,
   lastLine,
+  noTempFolder,
   receiptsOnRemote,
   runCli,
   tempRepo,
@@ -222,6 +223,40 @@ test('when the target branch moves during the merge itself, the result is report
   assert.match(result.stdout, /VERDICT: MERGED, BUT NOT AS TESTED \(commit \w{7} on main holds files that no gate has seen\)/);
   assert.match(result.stdout, /"main" moved in the moment between the check and the merge\./);
   assert.match(lastLine(result.stdout), /^Run the gate on it now: gotreceipts gate --for main {3}\(with commit \w{7} checked out\)$/);
+  assert.equal(s.mergeRequests().length, 1);
+});
+
+test('when GitHub does not show the pull request as merged yet, the answer is "not confirmed", and never "merged"', (t) => {
+  const s = scene(t);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  s.change((state) => {
+    state.staysOpenAfterMerge = true;
+  });
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /gh: Merged pull request #7/);
+  assert.match(result.stdout, /VERDICT: NOT CONFIRMED \(GitHub accepted the request, and does not show the pull request as merged yet\)/);
+  assert.equal(lastLine(result.stdout), 'Look at it: gh pr view 7');
+  assert.doesNotMatch(result.stdout, /VERDICT: MERGED/);
+  assert.equal(s.mergeRequests().length, 1);
+});
+
+test('when the merge commit cannot be downloaded, the answer is "merged, not compared", and that is not a pass', (t) => {
+  const s = scene(t);
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  const notThere = 'a'.repeat(40);
+  s.change((state) => {
+    state.nameAsMergeCommit = notThere;
+  });
+
+  const result = runCli(s.repo, ['merge', '7'], s.env);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(
+    lastLine(result.stdout),
+    `VERDICT: MERGED, NOT COMPARED (commit ${notThere.slice(0, 7)} on main could not be downloaded to compare it with what was tested)`,
+  );
+  assert.doesNotMatch(result.stdout, /which holds exactly the tested files/);
   assert.equal(s.mergeRequests().length, 1);
 });
 
@@ -436,6 +471,23 @@ test('the owner approves the pull request by its number, and then it is merged',
   assert.match(result.stdout, /approved by owner, 0\.0 hours ago/);
   assert.equal(lastLine(result.stdout), `VERDICT: MERGED (pull request #7, commit ${short} into main)`);
   assert.deepEqual(s.mergeRequests(), [['pr', 'merge', '7', '--merge', '--match-head-commit', s.head]]);
+});
+
+test('when the signature cannot be checked, the merge cannot run, and GitHub is never asked to merge', (t) => {
+  const owner = testKey(t);
+  const s = scene(t, 'main', true, approvalPolicy(owner));
+  assert.equal(runCli(s.repo, ['gate', '--for', 'main']).status, 0);
+  assert.equal(runCli(s.repo, ['approve', '--pr', '7', '--key', owner.file], s.env, 'approve\n').status, 0);
+  const before = commitAt(s.remote, 'refs/heads/main');
+
+  // The approval is good. Only the check of its signature cannot be made.
+  const result = runCli(s.repo, ['merge', '7'], { ...s.env, ...noTempFolder(t) });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /gotreceipts merge: CANNOT RUN: the approval could not be checked: no temporary folder could be made: /);
+  assert.match(result.stdout, /G1 record, passed 0\.0 hours ago, under the current policy/);
+  assert.doesNotMatch(result.stdout, /VERDICT/);
+  assert.deepEqual(s.mergeRequests(), []);
+  assert.equal(commitAt(s.remote, 'refs/heads/main'), before);
 });
 
 test('"approve --pr" cannot run for a pull request that is closed, or that GitHub does not know', (t) => {

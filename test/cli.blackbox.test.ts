@@ -4,11 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const cliPath = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+const sourceFolder = fileURLToPath(new URL('../src', import.meta.url));
 
 function run(...args: string[]): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' });
@@ -24,6 +26,24 @@ function packageVersion(): string {
 
 test('the tool is built (run "npm run build" before the tests)', () => {
   assert.ok(existsSync(cliPath), `missing ${cliPath}`);
+});
+
+/** When the newest file under a folder was last written, in milliseconds. */
+function newestIn(folder: string): number {
+  const written = readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .map((name) => statSync(join(folder, name)))
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.mtimeMs);
+  return Math.max(...written);
+}
+
+// More than half of the test files start the built tool, and "npm test" does not build. Without
+// this test a change to the source can be followed by a green run that never saw it.
+test('the built tool is not older than the source (run "npm run build" after a change)', () => {
+  assert.ok(
+    statSync(cliPath).mtimeMs >= newestIn(sourceFolder),
+    'a file under src is newer than the build in dist, so the tests that start the built tool would test old code: run "npm run build"',
+  );
 });
 
 test('gotreceipts --version exits 0 and prints the version', () => {
