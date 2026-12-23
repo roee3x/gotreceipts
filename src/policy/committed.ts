@@ -1,4 +1,5 @@
 import { branchRef, differingFiles, git, isAncestor, obtainCommit, refCommit, remoteRefCommit, remotes, shortId } from '../git.ts';
+import { plainToShow } from '../shown-text.ts';
 import { policyId } from './hash.ts';
 import { parsePolicy } from './parse.ts';
 import { isProtectedPath, POLICY_FILE_NAME, type Policy } from './policy.ts';
@@ -263,7 +264,8 @@ const NAMES_SHOWN = 5;
  * of two commits can say, and it is what matters: the file would change on the target branch.
  */
 export function protectedLine(files: readonly string[], shown: string): string {
-  const names = files.slice(0, NAMES_SHOWN).join(', ');
+  // A name comes out of the commit that is being judged. It must not be able to end this line.
+  const names = files.slice(0, NAMES_SHOWN).map(plainToShow).join(', ');
   const rest = files.length > NAMES_SHOWN ? ` and ${files.length - NAMES_SHOWN} more` : '';
   const count = files.length === 1 ? '1 protected file is' : `${files.length} protected files are`;
   return `${count} not the same as on ${shown}: ${names}${rest}`;
