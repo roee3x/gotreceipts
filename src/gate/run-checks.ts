@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { commitOfImage, runArguments, stopContainer, type DockerTool } from '../docker/image.ts';
 import { killTree, OWN_GROUP } from '../kill-tree.ts';
 import type { Check } from '../policy/policy.ts';
+import { environmentOfTheProject } from '../program-lookup.ts';
 
 export type CheckStatus = 'pass' | 'fail' | 'skipped';
 
@@ -111,12 +112,13 @@ export function runCheck(check: Check, cwd: string, onOutput: (chunk: string) =>
     }
 
     // In the image, the command line is handed to the shell of a new container, as one piece.
-    // No shell of this machine reads it. On the machine, it runs through the system shell.
+    // No shell of this machine reads it. On the machine, it runs through the system shell, in
+    // the environment the tool was started in: the command belongs to the project.
     const container = inImage ? `gotreceipts-${randomBytes(6).toString('hex')}` : undefined;
     const options = { cwd, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'], windowsHide: true, ...OWN_GROUP };
     const child =
       container === undefined || image === undefined
-        ? spawn(check.run, { ...options, shell: true })
+        ? spawn(check.run, { ...options, shell: true, env: environmentOfTheProject() })
         : spawn(image.docker.program, runArguments(image.docker, container, image.id, check.run), options);
 
     timer = setTimeout(() => {

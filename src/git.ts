@@ -2,6 +2,11 @@ import { spawnSync } from 'node:child_process';
 
 /**
  * Everything this tool asks of git, through git's own command line.
+ * One place starts git on its own, because it needs what git prints as a stream: the build of
+ * the image hands "git archive" to Docker (docker/image.ts).
+ *
+ * Git is started by its bare name. On Windows that is safe only because the tool first makes
+ * Windows look on the search path alone (program-lookup.ts).
  *
  * No function here throws. A git that is missing, or that fails, comes back as "not ok" or as
  * undefined, and the caller says what that means for its question.
