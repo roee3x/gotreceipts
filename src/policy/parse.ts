@@ -1,4 +1,5 @@
 import { isObject, type JsonObject } from '../json.ts';
+import { withoutMark } from '../read-text.ts';
 import {
   DEFAULT_APPROVAL_HOURS,
   DEFAULT_BUILD_TIMEOUT_MINUTES,
@@ -39,7 +40,7 @@ export function parsePolicy(text: string): PolicyResult {
   let raw: unknown;
   try {
     // Some editors on Windows put an invisible mark in front of the text. It is not part of the JSON.
-    raw = JSON.parse(text.replace(/^﻿/, ''));
+    raw = JSON.parse(withoutMark(text));
   } catch (error) {
     return { ok: false, errors: [`not valid JSON: ${error instanceof Error ? error.message : String(error)}`] };
   }

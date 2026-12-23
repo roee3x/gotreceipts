@@ -88,6 +88,33 @@ test('input it cannot read is let through, with a note: this hook is early feedb
   }
 });
 
+test('input that starts with the invisible mark is read like any other', (t) => {
+  const repo = tempRepo(t);
+  // A program that hands the input on can put that mark in front of it. JSON does not allow
+  // it, so without it taken off the hook "cannot read" the input and lets the command through.
+  const result = hook(repo, `\uFEFF${call('gh pr merge 12')}`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.equal(decision(result.stdout)['permissionDecision'], 'deny');
+});
+
+test('the ways to switch the check before a push off are denied too, each with its own advice', (t) => {
+  const repo = tempRepo(t);
+  const cases: Array<[string, RegExp]> = [
+    ['git push --no-veri origin main', /"git push --no-verify" skips the check that runs before a push/],
+    ['git -c core.hooksPath=empty push origin main', /a push with "core\.hooksPath" among its options runs other hooks than the installed ones/],
+    ['gotreceipts uninstall', /"gotreceipts uninstall" removes the check that runs before a push/],
+    ['gotreceipts signer owner', /"gotreceipts signer" lists the key whose signature counts/],
+  ];
+  for (const [command, expected] of cases) {
+    const result = hook(repo, call(command));
+    assert.equal(result.status, 0, `${command}: ${result.stderr}`);
+    const answer = decision(result.stdout);
+    assert.equal(answer['permissionDecision'], 'deny', command);
+    assert.match(answer['permissionDecisionReason'] ?? '', expected, command);
+  }
+});
+
 // --- edits of protected files ---
 
 const POLICY = {

@@ -281,10 +281,17 @@ function stops(inspection: Inspection): Point[] {
   if (agentHook) {
     points.push(
       [
-        'Claude Code running a bare "gh pr merge", the same merge through "gh api", or "git push --no-verify".',
+        'Claude Code running a bare "gh pr merge", or the same merge through "gh api".',
         'It is told to use "gotreceipts merge", which checks the record first.',
       ],
-      ['Claude Code running "gotreceipts approve". An approval is for a person to give, and it is told to hand it over.'],
+      [
+        'Claude Code running "git push --no-verify", also when the option is shortened, or a push that names another hooks folder.',
+        'It is told to push without that option.',
+      ],
+      [
+        'Claude Code running "gotreceipts approve", "gotreceipts signer" or "gotreceipts uninstall".',
+        'They are for a person to run, and it is told to hand them over.',
+      ],
     );
   }
   if (agentCurrent) {

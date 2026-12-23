@@ -80,6 +80,16 @@ test('text that is not JSON is refused', () => {
   assertError('[]', /must be a JSON object/);
 });
 
+test('the invisible mark some editors on Windows put in front of a file is not part of the policy', () => {
+  const text = JSON.stringify(validRaw());
+  const marked = parsePolicy(`\uFEFF${text}`);
+  assert.ok(marked.ok, marked.ok ? '' : marked.errors.join('\n'));
+  assert.deepEqual(marked.policy, parseValid(validRaw()));
+
+  // Only at the very start is it a mark. Behind the text it is a character JSON does not allow.
+  assertError(`${text}\uFEFF`, /not valid JSON/);
+});
+
 test('an unknown setting is refused, at every depth', () => {
   const top = validRaw();
   top['tier'] = [];

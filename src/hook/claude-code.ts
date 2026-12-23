@@ -10,6 +10,7 @@ import { isObject, type JsonObject } from '../json.ts';
 import type { Io } from '../main.ts';
 import { policyInCommit } from '../policy/committed.ts';
 import { isProtectedPath } from '../policy/policy.ts';
+import { withoutMark } from '../read-text.ts';
 
 /**
  * The hook Claude Code calls before it uses a tool (its "PreToolUse" event).
@@ -165,7 +166,8 @@ function readCall(input: string): Call {
   const nothing: Call = { toolInput: {}, cwd: process.cwd() };
   let parsed: unknown;
   try {
-    parsed = JSON.parse(input);
+    // With the invisible mark in front, the input is not JSON, and this hook lets through what it cannot read.
+    parsed = JSON.parse(withoutMark(input));
   } catch {
     return nothing;
   }
