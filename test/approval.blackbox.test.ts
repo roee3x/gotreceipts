@@ -311,6 +311,17 @@ test('a change to a protected file needs an approval on every branch with a leve
   assert.equal(tryPush(s.repo, commit, 'develop', s.base).status, 0);
 });
 
+test('a new file in a protected folder is protected, also when its name holds a line separator', (t) => {
+  const s = scene(t);
+  // U+2028 is allowed in a file name by git, by Windows and by Linux. A pattern that reads it as the end of a line would let the file through.
+  const commit = gatedCommit(s.repo, 'checks/extra\u2028.js', 'process.exit(0);\n');
+
+  const verify = runCli(s.repo, ['verify', '--for', 'develop']);
+  assert.equal(verify.status, 1, verify.stdout + verify.stderr);
+  assert.match(verify.stdout, /approval: needed, because it would change a protected file/);
+  assert.equal(tryPush(s.repo, commit, 'develop', s.base).status, 1);
+});
+
 // --- what the owner is shown is compared with the branch as the remote has it ---
 
 test('"approve --for" compares with the branch as the remote has it now, not as the clone remembers it', (t) => {

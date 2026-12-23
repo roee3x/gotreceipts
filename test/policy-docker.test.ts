@@ -135,11 +135,26 @@ test('a mistake in the section is reported once, and not again as "no image" for
 
 test('with the section, the files that decide what is in the image are protected, listed or not', () => {
   const policy = parseValid(raw({ docker: {} }));
-  assert.deepEqual(alwaysProtected(policy), ['gotreceipts.json', 'Dockerfile', 'Dockerfile.dockerignore', '.dockerignore']);
+  assert.deepEqual(alwaysProtected(policy), [
+    'gotreceipts.json',
+    'Dockerfile',
+    'Dockerfile.dockerignore',
+    '.dockerignore',
+    '.gitattributes',
+    '*/.gitattributes',
+  ]);
   assert.equal(isProtectedPath(policy, 'Dockerfile'), true);
   assert.equal(isProtectedPath(policy, '.dockerignore'), true);
   assert.equal(isProtectedPath(policy, 'Dockerfile.dockerignore'), true);
   assert.equal(isProtectedPath(policy, 'src/Dockerfile'), false);
+
+  // Git reads a .gitattributes file in every folder, and each can keep files out of the archive the image is built from.
+  for (const path of ['.gitattributes', 'tests/.gitattributes', 'src/deep/er/.gitattributes', 'Tests/.GitAttributes']) {
+    assert.equal(isProtectedPath(policy, path), true, path);
+  }
+  for (const path of ['gitattributes', 'docs/about.gitattributes', '.gitattributes.md']) {
+    assert.equal(isProtectedPath(policy, path), false, path);
+  }
 
   const elsewhere = parseValid(raw({ docker: { file: 'docker/gate.Dockerfile' } }));
   assert.equal(isProtectedPath(elsewhere, 'docker/gate.Dockerfile'), true);
@@ -155,8 +170,16 @@ test('without the section, a Dockerfile is a file like any other', () => {
 });
 
 test('a file that is always protected and also listed is named once', () => {
-  const policy = parseValid(raw({ docker: {}, protected: ['Dockerfile', 'ci'] }));
-  assert.deepEqual(protectedPatterns(policy), ['gotreceipts.json', 'Dockerfile', 'Dockerfile.dockerignore', '.dockerignore', 'ci']);
+  const policy = parseValid(raw({ docker: {}, protected: ['Dockerfile', '.gitattributes', 'ci'] }));
+  assert.deepEqual(protectedPatterns(policy), [
+    'gotreceipts.json',
+    'Dockerfile',
+    'Dockerfile.dockerignore',
+    '.dockerignore',
+    '.gitattributes',
+    '*/.gitattributes',
+    'ci',
+  ]);
 });
 
 // --- the lock, and the agent, treat them as protected ---
@@ -177,6 +200,25 @@ test('with a signer, a commit that changes the Dockerfile needs an approval, lik
   const other = served(t, ownerPolicy(owner, { docker: {}, levels: onTheMachine }));
   gatedCommit(other.repo, 'tools/Dockerfile', 'FROM scratch\n');
   const free = runCli(other.repo, ['verify', '--for', 'develop']);
+  assert.equal(free.status, 0, free.stdout + free.stderr);
+});
+
+test('with a signer, a commit that adds a .gitattributes file in any folder needs an approval, and without the section it does not', (t) => {
+  const owner = testKey(t);
+  const onTheMachine = [{ name: 'G0', checks: [{ name: 'build', run: 'node checks/pass.js', where: 'machine' }] }];
+  const s = served(t, ownerPolicy(owner, { docker: {}, levels: onTheMachine }));
+
+  // One line, and git would leave a test out of the image the checks run in.
+  gatedCommit(s.repo, 'tests/.gitattributes', 'test_hard.py export-ignore\n');
+  const verify = runCli(s.repo, ['verify', '--for', 'develop']);
+  assert.equal(verify.status, 1, verify.stdout + verify.stderr);
+  assert.match(verify.stdout, /1 protected file is not the same as on origin\/develop: tests\/\.gitattributes/);
+  assert.match(verify.stdout, /approval: needed, because it would change a protected file/);
+
+  // Without an image there is no archive, and the file is one like any other.
+  const plain = served(t, ownerPolicy(owner));
+  gatedCommit(plain.repo, 'tests/.gitattributes', 'test_hard.py export-ignore\n');
+  const free = runCli(plain.repo, ['verify', '--for', 'develop']);
   assert.equal(free.status, 0, free.stdout + free.stderr);
 });
 
