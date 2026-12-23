@@ -41,11 +41,32 @@ function levelLines(policy: Policy): string[] {
   ];
 }
 
+/** The pattern that fits every branch. */
+const EVERY_BRANCH = '*';
+
+/**
+ * A note for the tiers that stand below a bare "*". The first tier that fits a branch decides,
+ * and "*" fits every branch, so a tier after it is never asked. It is a note and not an error:
+ * an error would make a policy that is already on a branch invalid.
+ */
+function neverUsedNote(policy: Policy): string[] {
+  const catchAll = policy.tiers.findIndex((tier) => tier.branch === EVERY_BRANCH);
+  const below = catchAll === -1 ? [] : policy.tiers.slice(catchAll + 1).map((tier) => `"${tier.branch}"`);
+  if (below.length === 0) return [];
+  const [names, verb, they] =
+    below.length === 1 ? [below[0], 'is', 'It stands'] : [`${below.slice(0, -1).join(', ')} and ${below.at(-1)}`, 'are', 'They stand'];
+  return [
+    `  Note: ${names} ${verb} never used. ${they} below "${EVERY_BRANCH}", which fits every branch,`,
+    `  and the first line that fits a branch decides. Move "${EVERY_BRANCH}" to the end.`,
+  ];
+}
+
 function branchLines(policy: Policy): string[] {
   const width = widthOf(policy.tiers.map((tier) => tier.branch));
   return [
     'Branches (the level a commit needs before it may enter the branch)',
     ...policy.tiers.map((tier) => `  ${tier.branch.padEnd(width)}  ${tier.level}${tier.needsApproval === true ? ', and a signed approval' : ''}`),
+    ...neverUsedNote(policy),
   ];
 }
 
@@ -98,7 +119,7 @@ function closingLines(policy: Policy): string[] {
   return [
     `A record counts for ${policy.record.maxAgeHours} hours.`,
     policy.travel === true
-      ? 'Records and approvals travel: a push, "approve" and "merge" send them to the remote, and "merge" asks the remote for them.'
+      ? 'Records and approvals travel: a push, "approve" and "merge" send them to the remote, and "merge" asks the remote for them. On a public repository they are public.'
       : 'Records and approvals stay in this clone, unless someone runs "gotreceipts send".',
   ];
 }

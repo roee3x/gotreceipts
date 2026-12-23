@@ -6,7 +6,7 @@ import { parsePolicy } from './parse.ts';
 import { POLICY_FILE_NAME, type Policy } from './policy.ts';
 
 export type LoadResult =
-  | { readonly ok: true; readonly policy: Policy; readonly path: string; readonly root: string | undefined }
+  | { readonly ok: true; readonly policy: Policy; readonly root: string | undefined }
   | { readonly ok: false; readonly errors: readonly string[] };
 
 /**
@@ -33,7 +33,8 @@ export function loadPolicy(cwd: string, file?: string): LoadResult {
 
   const parsed = parsePolicy(readFileSync(path, 'utf8'));
   if (!parsed.ok) {
-    return { ok: false, errors: parsed.errors.map((error) => `${POLICY_FILE_NAME}: ${error}`) };
+    // The mistake is named with the file it is in. With --file, that is not the policy of the folder.
+    return { ok: false, errors: parsed.errors.map((error) => `${file ?? POLICY_FILE_NAME}: ${error}`) };
   }
-  return { ok: true, policy: parsed.policy, path, root };
+  return { ok: true, policy: parsed.policy, root };
 }

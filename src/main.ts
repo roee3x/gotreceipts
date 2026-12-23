@@ -53,7 +53,7 @@ const COMMANDS: readonly Command[] = [
   { name: 'send', summary: 'Send the records and approvals of a commit to the remote', run: sendCommand },
   { name: 'signer', summary: 'Make an approval key, and list its public half in the policy. For a person, not an agent', run: signerCommand },
   { name: 'uninstall', summary: 'Remove the hooks again', run: uninstallCommand },
-  { name: 'verify', summary: 'Say whether a commit has a record that satisfies a gate level', run: verifyCommand },
+  { name: 'verify', summary: 'Say whether a commit has the record, and the approval, that a branch asks for', run: verifyCommand },
   { name: 'words', summary: 'Fail if a file, a file path or a commit message contains a private word', run: wordsCommand },
 ];
 

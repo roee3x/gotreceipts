@@ -96,7 +96,8 @@ export function parsePolicy(text: string): PolicyResult {
 function noUnknownKeys(value: JsonObject, where: string, allowed: readonly string[], fail: Fail): void {
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) {
-      fail(where === '' ? key : `${where}.${key}`, `unknown setting (allowed: ${allowed.join(', ')})`);
+      // A newer version of the tool may know a setting this one does not, so the message says both.
+      fail(where === '' ? key : `${where}.${key}`, `unknown setting, or this tool is older than the policy (allowed: ${allowed.join(', ')})`);
     }
   }
 }
