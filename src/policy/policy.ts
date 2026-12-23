@@ -111,6 +111,8 @@ export const POLICY_FILE_NAME = 'gotreceipts.json';
 export const DEFAULT_DOCKER_FILE = 'Dockerfile';
 /** The file that says what a Docker build leaves out. It decides what is in the image, like the Dockerfile. */
 export const DOCKER_IGNORE_FILE = '.dockerignore';
+/** The file in which git is told, among other things, which files it leaves out of an archive. */
+export const GIT_ATTRIBUTES_FILE = '.gitattributes';
 export const DEFAULT_BUILD_TIMEOUT_MINUTES = 30;
 export const DEFAULT_TIMEOUT_MINUTES = 30;
 export const DEFAULT_MAX_AGE_HOURS = 24;
@@ -148,7 +150,9 @@ function matcher(pattern: string, names: 'a branch' | 'a file'): RegExp {
     .split('*')
     .map((literal) => literal.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
     .join('.*');
-  return names === 'a branch' ? new RegExp(`^${body}$`) : new RegExp(`^${body}(?:/.*)?$`, 'i');
+  // With "s", the dot also fits a line break. Git allows one in a name, and without the flag
+  // such a name would fit no pattern: a new file in a protected folder would not be protected.
+  return names === 'a branch' ? new RegExp(`^${body}$`, 's') : new RegExp(`^${body}(?:/.*)?$`, 'is');
 }
 
 // --- branches ---
@@ -166,8 +170,17 @@ export function tierForBranch(policy: Policy, branch: string): Tier | undefined 
  */
 export function alwaysProtected(policy: Pick<Policy, 'docker'>): readonly string[] {
   if (policy.docker === undefined) return [POLICY_FILE_NAME];
-  // Docker reads the ignore file that is named after the Dockerfile first, and the general one after it.
-  return [POLICY_FILE_NAME, policy.docker.file, `${policy.docker.file}${DOCKER_IGNORE_FILE}`, DOCKER_IGNORE_FILE];
+  return [
+    POLICY_FILE_NAME,
+    policy.docker.file,
+    // Docker reads the ignore file that is named after the Dockerfile first, and the general one after it.
+    `${policy.docker.file}${DOCKER_IGNORE_FILE}`,
+    DOCKER_IGNORE_FILE,
+    // The image is built from an archive of the commit that git makes, and git leaves out of it
+    // what such a file marks as "export-ignore". Git reads one in every folder.
+    GIT_ATTRIBUTES_FILE,
+    `*/${GIT_ATTRIBUTES_FILE}`,
+  ];
 }
 
 /** Every pattern of protected files: the ones that are always protected first, then what the policy lists. */

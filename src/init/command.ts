@@ -86,7 +86,7 @@ function choose(stacks: readonly Stack[], asked: Stack | undefined, root: string
 const DOCKER_NOTES = [
   'Because of --docker, the checks run inside the image. A tool that a check starts has to be in the image, not on this machine.',
   'Docker has to be running when the gate runs. "gotreceipts doctor" says whether it answers.',
-  `${DEFAULT_DOCKER_FILE} and .dockerignore are protected files from now on, like the policy file: they decide what the checks run in.`,
+  `${DEFAULT_DOCKER_FILE}, .dockerignore and every .gitattributes file are protected files from now on, like the policy file: they decide what the checks run in.`,
   'A check for known security problems stays a check of the policy. As a step of the image build, Docker would run it once and then keep the result.',
 ];
 

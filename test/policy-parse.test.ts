@@ -314,6 +314,23 @@ test('a protected folder covers everything in it, and * stands for any run of ch
   }
 });
 
+test('a line break in a name does not get a file out of protection, nor a branch out of its tier', () => {
+  // Git allows all four in the name of a file. In a pattern of JavaScript, a dot fits none of them unless it is told to.
+  const breaks = { 'a line feed': '\n', 'a carriage return': '\r', 'the line separator U+2028': '\u2028', 'the paragraph separator U+2029': '\u2029' };
+  const policy = { protected: ['.github/workflows', 'scripts/*.sh'] };
+  for (const [name, character] of Object.entries(breaks)) {
+    assert.equal(isProtectedPath(policy, `.github/workflows/extra${character}.yml`), true, `in a protected folder: ${name}`);
+    assert.equal(isProtectedPath(policy, `scripts/re${character}lease.sh`), true, `where the pattern has a star: ${name}`);
+  }
+  // A name that only looks alike stays out.
+  assert.equal(isProtectedPath(policy, '.github/workflows\n.md'), false);
+
+  // Git allows the two separators in the name of a branch.
+  const tiers = parseValid(validRaw());
+  assert.equal(tierForBranch(tiers, 'feature/log\u2028in')?.level, 'G0');
+  assert.equal(tierForBranch(tiers, 'feature/log\u2029in')?.level, 'G0');
+});
+
 test('a capital letter does not get a file out of protection', () => {
   const policy = { protected: ['ci/build.yml'] };
   assert.equal(isProtectedPath(policy, 'CI/Build.YML'), true);

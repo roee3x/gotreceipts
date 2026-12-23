@@ -5,7 +5,7 @@ import { readOptions } from '../options.ts';
 import { knownTarget, policyInCommit } from './committed.ts';
 import { policyId } from './hash.ts';
 import { loadPolicy } from './load.ts';
-import { alwaysProtected, checksForLevel, POLICY_FILE_NAME, protectedPatterns, type Policy } from './policy.ts';
+import { alwaysProtected, checksForLevel, GIT_ATTRIBUTES_FILE, POLICY_FILE_NAME, protectedPatterns, type Policy } from './policy.ts';
 
 export const POLICY_USAGE = [
   'Usage: gotreceipts policy [options]',
@@ -66,7 +66,10 @@ function protectedLines(policy: Policy): string[] {
   const always = alwaysProtected(policy);
   const why = (pattern: string): string => {
     if (pattern === POLICY_FILE_NAME) return '   (always, listed or not)';
-    return always.includes(pattern) ? '   (always: it decides what is in the image the checks run in)' : '';
+    if (!always.includes(pattern)) return '';
+    return pattern.endsWith(GIT_ATTRIBUTES_FILE)
+      ? '   (always: it can keep files of the commit out of the image)'
+      : '   (always: it decides what is in the image the checks run in)';
   };
   return [
     'Protected files (a change to one of these is a change to the gate itself)',

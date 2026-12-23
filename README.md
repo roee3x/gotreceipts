@@ -444,7 +444,7 @@ VERDICT: PASS (level G1, commit 89a75f3)
 **Three rules that come with it:**
 
 - **A check stays a check.** Do not make a check a `RUN` step of the Dockerfile, least of all one that asks the internet for known security problems. Docker runs a step once and then keeps its result. A check of the policy runs every time.
-- **The Dockerfile is a protected file**, listed or not, like the policy file. So are `.dockerignore` and `<Dockerfile>.dockerignore`. They decide what the checks run in.
+- **The Dockerfile is a protected file**, listed or not, like the policy file. So are `.dockerignore`, `<Dockerfile>.dockerignore`, and every `.gitattributes` file, in any folder. They decide what the checks run in.
 - **A check can stay on the machine.** `"where": "machine"` on a check runs it the old way, for a check that cannot run in a container.
 
 ```json
@@ -458,7 +458,7 @@ VERDICT: PASS (level G1, commit 89a75f3)
 - The command line of a check is read by the shell inside the container (`sh -c`), on Windows too. No shell of the machine reads it first.
 - Docker has to be running. `gotreceipts doctor` says whether it answers. When it does not, the gate cannot run: that is exit code `2`, never a pass.
 - The build has its own time limit, 30 minutes unless the policy says otherwise: `"docker": { "file": "Dockerfile", "buildTimeoutMinutes": 10 }`. At the limit the build is stopped, and the gate fails.
-- The whole commit is handed to Docker. Docker reads no `.dockerignore` for an archive, so the image gets every file of the commit that the Dockerfile copies.
+- The commit is handed to Docker as an archive that git makes. It holds every file of the commit, except a file that a `.gitattributes` file marks as `export-ignore`: git leaves that one out. That is why those files are protected. Docker reads no `.dockerignore` for an archive, so the image gets every file of the archive that the Dockerfile copies.
 
 **The limits.**
 
