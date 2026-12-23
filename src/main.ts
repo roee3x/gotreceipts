@@ -14,7 +14,13 @@ import { readVersion } from './version.ts';
 import { verifyCommand } from './verify/command.ts';
 import { wordsCommand } from './words/command.ts';
 
-/** Where a command writes. Tests pass their own, so nothing is printed for real. */
+/**
+ * Where a command writes its own lines. Tests pass their own, so nothing is printed for real.
+ *
+ * One kind of text does not go through it: what a check, or the build of an image, prints
+ * while it runs. "gate" hands that to the screen directly, piece by piece as it arrives. So
+ * a test that calls the gate inside its own process does not catch that text here.
+ */
 export interface Io {
   out(line: string): void;
   err(line: string): void;
