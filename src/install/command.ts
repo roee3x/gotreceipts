@@ -401,11 +401,16 @@ export async function uninstallCommand(args: readonly string[], io: Io): Promise
       remove: () => removeAgentHook(agent, root),
       expected: usedHere.includes(agent),
     })),
-    ...skillPlacesOf(AGENTS).map(({ file, readers }) => ({
-      name: PART.skill(readers),
-      remove: () => SKILL_REMOVED(file)[uninstallSkill(root, file)],
-      expected: readers.some((agent) => usedHere.includes(agent)),
-    })),
+    ...skillPlacesOf(AGENTS).map(({ file, readers }) => {
+      // A skill file is named after those of its readers that are used here. One that an agent
+      // left behind, with none of its readers here any more, is named after all of them.
+      const here = readers.filter((agent) => usedHere.includes(agent));
+      return {
+        name: PART.skill(here.length > 0 ? here : readers),
+        remove: () => SKILL_REMOVED(file)[uninstallSkill(root, file)],
+        expected: here.length > 0,
+      };
+    }),
     // The block is written on request only, so it is only named when it was there.
     { name: PART.block, remove: () => removeTheBlock(root), expected: false },
   ];

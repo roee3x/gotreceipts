@@ -14,12 +14,12 @@ export interface Agent {
   /** The name as it is printed. */
   readonly title: string;
   /**
-   * The folders that show the agent is used here. An agent keeps its own settings in a folder
-   * in the home folder of the user, and its project settings in a folder in the project. One
-   * of them that exists is enough.
+   * What shows that the agent is used here: the folders it keeps its own settings in, in the
+   * home folder of the user, and the folders or files it keeps in a project. One of them that
+   * exists is enough. A folder that several agents share shows nothing, so it is not named.
    */
-  readonly homeFolders: readonly string[];
-  readonly projectFolders: readonly string[];
+  readonly homeMarks: readonly string[];
+  readonly projectMarks: readonly string[];
   /** The file its hook is written into, relative to the top of the repository. */
   readonly hookFile: string;
   /** The file it reads the skill from, relative to the top of the repository. */
@@ -49,6 +49,8 @@ export type AgentState =
       /** False when the hook was written by a version of the tool that covered fewer tools of the agent. */
       readonly current: boolean;
     }
+  /** The hook is in the file, and the file switches it off. `with` is what does it, as the file has it. */
+  | { readonly kind: 'off'; readonly with: string }
   | { readonly kind: 'unreadable'; readonly reason: string };
 
 export type AgentInstall =

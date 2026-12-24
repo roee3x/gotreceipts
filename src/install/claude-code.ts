@@ -18,6 +18,7 @@ import { installEntry, readEntry, uninstallEntry, type EntryPlace } from './hook
 const ENTRY: EntryPlace = {
   hook: 'claude-code',
   file: '.claude/settings.local.json',
+  under: 'hooks',
   // The two tools that run a shell command, and the ones that change a file. "MultiEdit" is a
   // name older versions of Claude Code used.
   matcher: 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit',
@@ -26,8 +27,8 @@ const ENTRY: EntryPlace = {
 export const claudeCode: Agent = {
   name: ENTRY.hook,
   title: 'Claude Code',
-  homeFolders: ['.claude'],
-  projectFolders: ['.claude'],
+  homeMarks: ['.claude'],
+  projectMarks: ['.claude'],
   hookFile: ENTRY.file,
   skillFile: '.claude/skills/gotreceipts/SKILL.md',
   asksBeforeAnEdit: true,

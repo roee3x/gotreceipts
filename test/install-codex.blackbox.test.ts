@@ -224,12 +224,12 @@ test('"--agent all" sets up Codex too, and the help of "install" and of "hook" n
 
   const result = on(NO_AGENT, repo, 'install', '--agent', 'all');
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /^ {2}coding agents: Claude Code, Codex, every one the tool knows$/m);
+  assert.match(result.stdout, /^ {2}coding agents: .*\bCodex\b.*, every one the tool knows$/m);
   assert.equal(existsSync(join(repo, HOOKS)), true);
   assert.equal(existsSync(join(repo, SKILL)), true);
 
   const install = runCli(repo, ['install', '--help']).stdout;
-  assert.match(install, /^ {19}Names: claude-code, codex, or "all" for every one of them\.$/m);
+  assert.match(install, /^ {19}Names: .*\bcodex\b.*, or "all" for every one of them\.$/m);
   assert.match(install, /^ {2}codex {8}\.codex\/hooks\.json and \.agents\/skills\/gotreceipts\/SKILL\.md$/m);
   assert.match(runCli(repo, ['hook', '--help']).stdout, /^ {2}codex {9}Called by Codex before it runs a shell command or changes files\./m);
 });
