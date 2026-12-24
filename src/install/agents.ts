@@ -6,6 +6,7 @@ import type { Agent } from './agent.ts';
 import { antigravity } from './antigravity.ts';
 import { claudeCode } from './claude-code.ts';
 import { codex } from './codex.ts';
+import { openCode } from './opencode.ts';
 
 /**
  * The coding agents the tool knows, and the one question that decides which of them count in
@@ -17,7 +18,7 @@ import { codex } from './codex.ts';
  */
 
 /** The agents the tool knows, in the order they are reported. */
-export const AGENTS: readonly Agent[] = [claudeCode, codex, antigravity];
+export const AGENTS: readonly Agent[] = [claudeCode, codex, antigravity, openCode];
 
 /** The word that stands for every agent the tool knows, after "--agent". */
 export const EVERY_AGENT = 'all';

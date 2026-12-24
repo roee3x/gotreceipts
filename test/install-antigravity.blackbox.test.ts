@@ -309,7 +309,8 @@ test('uninstall names a shared skill file after the agents that are used here, n
   rmSync(join(leftBehind, '.codex'), { recursive: true });
   const later = on(NO_AGENT, leftBehind, 'uninstall');
   assert.equal(later.status, 0, later.stdout + later.stderr);
-  assert.match(later.stdout, /^ {2}Codex and Antigravity skill: removed from \.agents\/skills\/gotreceipts\/SKILL\.md$/m);
+  // Which agents those are is the list of the tool, and it grows. Codex and Antigravity are on it.
+  assert.match(later.stdout, /^ {2}Codex\b.*\bAntigravity\b.* skill: removed from \.agents\/skills\/gotreceipts\/SKILL\.md$/m);
   assert.equal(existsSync(join(leftBehind, '.agents')), false);
 });
 
