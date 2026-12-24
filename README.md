@@ -8,13 +8,15 @@ An agent will happily tell you "all tests pass". GotReceipts asks for the receip
 
 ## Status
 
-Version 0.5, "the container". Version 0.1 made the receipt. Version 0.2 asked for it at the door. Version 0.3 locked the gate itself. Version 0.4 wrote the first policy file for three kinds of projects. This version says where the checks run, and fills what was still missing on the developer's machine:
+Version 0.6, "the agents". Version 0.1 made the receipt. Version 0.2 asked for it at the door. Version 0.3 locked the gate itself. Version 0.4 wrote the first policy file for three kinds of projects. Version 0.5 ran the checks in a Docker image. This version brings the early "no" to more coding agents, puts a door on GitHub that a pull request cannot change, and fixes what a read of the whole code found:
 
-- **The checks can run in a Docker image.** One section in the policy, and the gate builds the image from the exact commit, runs every check in a new container of it, and writes into the record which image that was. See [The checks in a Docker image](#the-checks-in-a-docker-image).
-- **The Unity stack, second round.** A first check asks Unity's own tool whether the project is sound, such as an asset without its `.meta` file. And the page says how the gate runs while the Editor stays open.
-- **A wrong pass of 0.4.0, fixed.** `gotreceipts results` gave a pass to a Unity run in which every test passed and the clean-up after them threw an error. It now counts a group of tests that failed by itself as a failure, and it never answers "pass" when the result file itself says the run failed.
-- **The lock, easier to close.** `gotreceipts signer <name>` makes the approval key and lists it in the policy. `gotreceipts approve --pr` waits for a run on GitHub that is still going, and starts it again by itself.
-- **The audit knows a new branch.** A branch that is made at a commit of `main` holds nothing new, and no longer turns the audit red.
+- **Four agents, not one.** Codex, Antigravity and OpenCode get their hook and the skill, next to Claude Code, and all four are held to the same rules. The table in [The agent](#the-agent) says what each gets, and how far each was tried.
+- **A door on GitHub that a pull request cannot edit.** `gotreceipts init --github` writes it, and the audit with it. Before it was built, a door of that form was tried in a second public repository, [gotreceipts-demo](https://github.com/roee3x/gotreceipts-demo): a pull request that brought its own green answer under the name of the door stayed blocked. See [On the remote's side](#on-the-remotes-side).
+- **Faults of 0.5.0, fixed.** The whole code was read again before this version, and what the read found is fixed in it. The three that could give a wrong answer:
+  - On Windows, a file named `git.exe` in the project could be started in place of git. The tool now looks on the search path only.
+  - `gotreceipts verify --for <branch>`, in a clone that did not hold that branch, judged the commit by the policy the commit brought. It now asks the remote, and says "could not run" when the branch cannot be read.
+  - A file with a line break in its name fit no pattern of the protected files.
+- **One test that does what a new user does.** It packs the tool like a release, installs the package, and goes through every command in a fresh repository, with a real `git push` through the installed hook.
 
 About this repo:
 
@@ -90,7 +92,7 @@ A commit can enter a branch in three ways. Each has its own guard.
 |---|---|---|
 | `git push` | A git hook | The push is refused |
 | Merging a pull request | The command `gotreceipts merge` | Nothing is merged |
-| The agent calling `gh pr merge` by itself | A Claude Code hook | The command is stopped, and the agent is told to use `gotreceipts merge` |
+| A coding agent calling `gh pr merge` by itself | The hook of that agent | The command is stopped, and the agent is told to use `gotreceipts merge` |
 
 What a branch asks for is always a record, and a signed approval where the policy says so.
 
@@ -193,7 +195,7 @@ The third rule has a price. Every merge moves the target branch. So every other 
 
 ### The agent
 
-An agent that is used to `gh pr merge` will reach for it. With the Claude Code hook installed, the command is stopped before it runs, and the agent reads this:
+An agent that is used to `gh pr merge` will reach for it. With the hook of that agent installed, the command is stopped before it runs, and the agent reads this:
 
 ```
 gotreceipts: merging a pull request directly is not allowed in this repository.
@@ -202,11 +204,26 @@ has a valid record, and then merges exactly that commit. If it refuses, do what
 its last lines say. Do not look for another way to merge.
 ```
 
-The same merge through `gh api` is stopped too, and so are `git push --no-verify` and `gotreceipts approve`. Before the agent changes a protected file with its edit tools, the user is asked.
+The same merge through `gh api` is stopped too, and so are `git push --no-verify`, a push that names another hooks folder, and the three commands that are for a person: `gotreceipts approve`, `signer` and `uninstall`. Before the agent changes a protected file with its edit tools, the user is asked, where the agent lets a hook ask.
 
 - The hook knows a short list of commands, on purpose. Stopping a known command is reliable. Guessing what any shell line will do is not.
-- It is the early "no". The git hook and the merge command are the checkpoints.
+- It is the early "no", not a lock. The git hook and the merge command are the checkpoints, and they hold whatever agent is used, and with none.
 - The skill tells the agent the loop, how to read a refusal, and the rule "fix the code, never the gate". The tool enforces. The skill explains.
+
+**Which agents.** `gotreceipts install` sets up every agent it finds on the machine or in the project, and says which it found. `--agent <name>` sets up one that it did not find. Every agent gets the same rules. What differs is what the agent lets a hook do, and how far it was tried:
+
+| Agent | Its hook | Before it edits a protected file | Its skill | Tried |
+|---|---|---|---|---|
+| Claude Code | One entry in `.claude/settings.local.json` | The user is asked | `.claude/skills/gotreceipts/SKILL.md` | In daily use: this repo is built with it |
+| Codex | One entry in `.codex/hooks.json` | It cannot be made to ask. The edit goes on, and the user is shown a warning | `.agents/skills/gotreceipts/SKILL.md` | Not with the program. It is built from the documentation of Codex |
+| Antigravity | One entry in `.agents/hooks.json` | The user is asked | The same file as Codex | With its command-line program, version 1.0.10 |
+| OpenCode | A plugin, `.opencode/plugins/gotreceipts.js` | It cannot be made to ask. The edit goes on, and the user is shown a warning | The same file as Codex | With the program, versions 1.18.2 and 1.19.6 |
+
+- Codex runs the hook of a project only after you trusted it there, with `/hooks`. Antigravity runs it only in a project you trust. The tool cannot see whether you did, and `doctor` says so.
+- OpenCode keeps files of its own in `.opencode`, next to the plugin. They are not this tool's.
+- Where the agent cannot ask, the change to a protected file is not lost from sight: the push hook and the merge command name it, and refuse it without an approval.
+- These files hold a path of this machine, so they are kept out of git.
+- For an agent that has no hooks and reads `AGENTS.md`, `gotreceipts install --agents-md` writes a short block into that file. It tells the agent the rules, and stops nothing.
 
 ## The lock
 
@@ -228,6 +245,8 @@ gotreceipts merge: pull request #44, feature/self-lock-policy into version/0.3
 ```
 
 A change to the policy is still possible. It gets in the way everything else gets in: under the rules that were there before it.
+
+A branch that is not on the remote yet has no policy to read there. Its first push is judged by the policy the pushed commit brings. So when that policy asks for a signature on the branch, the first push needs one too.
 
 ### Protected files
 
@@ -596,7 +615,9 @@ A gate that hides its limits is worse than no gate. `gotreceipts doctor` prints 
 - **A record written by hand.** A record is a plain file inside the `.git` folder. It shows that an entry went through the tool. It is not protection against someone who forges it on purpose. An approval is a signature, and that cannot be made up.
 - **A key that is not kept well.** An approval made with a key that needs no passphrase, or that sits unlocked in the background, can be made by whatever runs on that machine. The signature is as strong as the key is kept.
 - **A protected file that is changed by a shell command.** The agent hook sees only the edit tools. Such a change is still named, and refused without an approval, by the push hook and the merge command.
-- **Other coding agents, in part.** The git hook, the merge command and the approval work whoever pushes or merges. The agent hook and the skill are for Claude Code only.
+- **A coding agent the tool has no hook for.** The git hook, the merge command and the approval work whoever pushes or merges. The agent hook is the early "no", and it exists for four agents: see [The agent](#the-agent). Another agent is not told "no" early.
+- **An agent that cannot be made to ask.** Codex and OpenCode change a protected file with a warning to the user, and no question. The push hook and the merge command still refuse that change without an approval.
+- **An agent hook that the agent does not run.** Codex and Antigravity run the hook of a project only where the user trusts it. The tool cannot see whether they do.
 
 And on the remote's side:
 
@@ -656,7 +677,7 @@ node dist/cli.js --help
 
 ## What comes next
 
-- **1.0, the release.** A second public repository in which anyone can watch the gate refuse a commit. A check on GitHub that a pull request cannot edit, with a ready-made CI file that `init` can write. And a set of tests that use the tool only the way a user does, for every command.
+- **1.0, the release.** The second public repository gets its show pieces: pull requests that anyone can open and read, each let in or refused for one reason. No new code is planned for it.
 
 ## How this is built
 
