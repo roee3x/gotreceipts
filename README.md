@@ -92,7 +92,7 @@ A commit can enter a branch in three ways. Each has its own guard.
 
 What a branch asks for is always a record, and a signed approval where the policy says so.
 
-`gotreceipts install` puts the two hooks in place, together with a short skill that tells the agent how to work with the gate. `gotreceipts doctor` shows what is enforced in a clone, and what is not.
+`gotreceipts install` puts the push hook in place. For a coding agent it finds on the machine or in the project, it also writes that agent's hook, together with a short skill that tells the agent how to work with the gate. `gotreceipts doctor` shows what is enforced in a clone, and what is not.
 
 The doors stand in one clone. With records on the remote, two more places can ask, on the remote's side: a CI job before a merge, and the audit after it. See [On the remote's side](#on-the-remotes-side).
 

@@ -1,5 +1,6 @@
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { repoRoot, shortId } from '../git.ts';
+import { inWords } from '../listing.ts';
 import type { Io } from '../main.ts';
 import { readOptions } from '../options.ts';
 import { knownTarget, policyInCommit } from './committed.ts';
@@ -53,10 +54,9 @@ function neverUsedNote(policy: Policy): string[] {
   const catchAll = policy.tiers.findIndex((tier) => tier.branch === EVERY_BRANCH);
   const below = catchAll === -1 ? [] : policy.tiers.slice(catchAll + 1).map((tier) => `"${tier.branch}"`);
   if (below.length === 0) return [];
-  const [names, verb, they] =
-    below.length === 1 ? [below[0], 'is', 'It stands'] : [`${below.slice(0, -1).join(', ')} and ${below.at(-1)}`, 'are', 'They stand'];
+  const [verb, they] = below.length === 1 ? ['is', 'It stands'] : ['are', 'They stand'];
   return [
-    `  Note: ${names} ${verb} never used. ${they} below "${EVERY_BRANCH}", which fits every branch,`,
+    `  Note: ${inWords(below)} ${verb} never used. ${they} below "${EVERY_BRANCH}", which fits every branch,`,
     `  and the first line that fits a branch decides. Move "${EVERY_BRANCH}" to the end.`,
   ];
 }

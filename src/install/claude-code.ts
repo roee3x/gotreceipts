@@ -2,8 +2,17 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 
 import { isObject, type JsonObject as Json } from '../json.ts';
-import { startLine, type Launcher } from './hook-script.ts';
-import { isCommitted, keepOutOfGit } from './local-file.ts';
+import {
+  cliOfCommandLine,
+  hookCommandLine,
+  isHookCommandLine,
+  type Agent,
+  type AgentInstall,
+  type AgentState,
+  type AgentUninstall,
+} from './agent.ts';
+import type { Launcher } from './hook-script.ts';
+import { isCommitted, keepOutOfGit, removeEmptyFolders } from './local-file.ts';
 
 /**
  * The Claude Code side of the installation: one entry in the project's local settings file,
@@ -25,26 +34,17 @@ import { isCommitted, keepOutOfGit } from './local-file.ts';
  * Checked against the Claude Code settings and hooks reference on 2026-11-27, with Claude Code 2.1.332.
  */
 
+/** The name of the agent, and of its hook: "gotreceipts hook claude-code". */
+const NAME = 'claude-code';
+
 /** The settings file, relative to the top of the repository. */
-export const SETTINGS_FILE = '.claude/settings.local.json';
+const SETTINGS_FILE = '.claude/settings.local.json';
 
 /**
  * The tools of Claude Code the hook is called for: the two that run a shell command, and the
  * ones that change a file. "MultiEdit" is a name older versions of Claude Code used.
  */
-export const MATCHER = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit';
-
-/** What the command of an entry of this tool ends with. It is how such an entry is told from the others. */
-const HOOK_WORDS = 'hook claude-code';
-
-/**
- * The command line Claude Code runs for the hook, or undefined when the path of the tool holds
- * a character that would break out of the quotes around it.
- */
-export function hookCommandLine(launcher: Launcher): string | undefined {
-  const start = startLine(launcher);
-  return start === undefined ? undefined : `${start} ${HOOK_WORDS}`;
-}
+const MATCHER = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit';
 
 // --- the file ---
 
@@ -75,12 +75,12 @@ function writeSettings(path: string, settings: Json): void {
 
 /** True for a hook entry that this tool wrote. */
 function isOurs(entry: unknown): entry is Json {
-  return isObject(entry) && typeof entry['command'] === 'string' && entry['command'].trimEnd().endsWith(` ${HOOK_WORDS}`);
+  return isObject(entry) && isHookCommandLine(entry['command'], NAME);
 }
 
 /** The entry file an entry of this tool calls. */
 function cliOf(entry: Json): string | undefined {
-  return new RegExp(`^node "(.*)" ${HOOK_WORDS}\\s*$`).exec(String(entry['command']))?.[1];
+  return cliOfCommandLine(String(entry['command']), NAME);
 }
 
 /** One group of "PreToolUse", with the entries of this tool told apart from the rest. */
@@ -145,17 +145,7 @@ function withOurs(settings: Json, commandLine: string): Json {
 
 // --- what the rest of the tool asks ---
 
-export type AgentState =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'installed';
-      readonly cli: string | undefined;
-      /** False when the entry was written by a version of the tool that covered fewer tools. */
-      readonly current: boolean;
-    }
-  | { readonly kind: 'unreadable'; readonly reason: string };
-
-export function readAgentState(root: string): AgentState {
+function readHook(root: string): AgentState {
   const read = readSettings(join(root, SETTINGS_FILE));
   if (!read.ok) return { kind: 'unreadable', reason: read.reason };
 
@@ -167,16 +157,9 @@ export function readAgentState(root: string): AgentState {
   return { kind: 'installed', cli: cliOf(first), current };
 }
 
-export type AgentInstall =
-  | { readonly outcome: 'written' | 'updated'; readonly newlyExcluded: boolean }
-  | { readonly outcome: 'unreadable'; readonly reason: string }
-  /** The settings file is committed. A path of this machine does not belong in it. */
-  | { readonly outcome: 'tracked' }
-  | { readonly outcome: 'unsafe-path' };
-
 /** Writes the hook entry into the local settings file. Everything else in the file stays as it is. */
-export function installAgentHook(root: string, launcher: Launcher): AgentInstall {
-  const commandLine = hookCommandLine(launcher);
+function installHook(root: string, launcher: Launcher): AgentInstall {
+  const commandLine = hookCommandLine(launcher, NAME);
   if (commandLine === undefined) return { outcome: 'unsafe-path' };
   if (isCommitted(root, SETTINGS_FILE)) return { outcome: 'tracked' };
 
@@ -190,17 +173,42 @@ export function installAgentHook(root: string, launcher: Launcher): AgentInstall
   return { outcome: had ? 'updated' : 'written', newlyExcluded: keepOutOfGit(root, SETTINGS_FILE) };
 }
 
-export type AgentUninstall = 'removed' | 'not-installed' | 'unreadable';
-
-/** Takes the hook entry out again. A settings file that is empty afterwards is removed. */
-export function uninstallAgentHook(root: string): AgentUninstall {
+/**
+ * Takes the hook entry out again. A settings file that is empty afterwards is removed, and so
+ * is the folder it was in when nothing else is in it.
+ */
+function uninstallHook(root: string): AgentUninstall {
   const path = join(root, SETTINGS_FILE);
   const read = readSettings(path);
   if (!read.ok) return 'unreadable';
   if (!hasOurs(read.settings)) return 'not-installed';
 
   const next = withoutOurs(read.settings);
-  if (Object.keys(next).length === 0) rmSync(path);
-  else writeSettings(path, next);
+  if (Object.keys(next).length === 0) {
+    rmSync(path);
+    removeEmptyFolders(root, SETTINGS_FILE);
+  } else {
+    writeSettings(path, next);
+  }
   return 'removed';
 }
+
+/**
+ * Claude Code, as "install", "uninstall" and "doctor" see it.
+ *
+ * It keeps its own settings in ".claude" in the home folder of the user, and the settings of a
+ * project in ".claude" in that project. It reads the skills of a project from
+ * ".claude/skills/<name>/SKILL.md" (its skills reference, read on 2026-11-27).
+ */
+export const claudeCode: Agent = {
+  name: NAME,
+  title: 'Claude Code',
+  homeFolders: ['.claude'],
+  projectFolders: ['.claude'],
+  hookFile: SETTINGS_FILE,
+  skillFile: '.claude/skills/gotreceipts/SKILL.md',
+  afterInstall: 'Claude Code reads its hooks when a session starts, so start a new session.',
+  readHook,
+  installHook,
+  uninstallHook,
+};

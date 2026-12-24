@@ -63,6 +63,9 @@ function smoke(work: string): string {
   // 5. Let the installed command start a repository: "init" writes the policy, "install" puts
   //    the hooks and the skill in. This proves that it finds the stacks and the skill that
   //    came in the package, from the place a user's copy of the tool is in.
+  //    The agents are named, with "--agent all". Left to itself, "install" sets up the agents
+  //    it finds on the machine. A machine with no coding agent, such as one of CI, then gets
+  //    no skill, and this check failed there while it passed on the machine of the builder.
   //    Git is told to read no settings of the person or the machine running this.
   const gitEnv = gitWithoutSettings(work);
   run('git init --quiet', project, gitEnv);
@@ -70,7 +73,7 @@ function smoke(work: string): string {
   if (!written.includes('Written: gotreceipts.json') || !existsSync(join(project, 'gotreceipts.json'))) {
     throw new Failure(`the installed command could not write a policy from its stacks:\n${written}`);
   }
-  const setUp = run(`"${launcher}" install`, project, gitEnv);
+  const setUp = run(`"${launcher}" install --agent all`, project, gitEnv);
   if (!setUp.includes('VERDICT: PASS')) {
     throw new Failure(`the installed command could not set up a repository:\n${setUp}`);
   }

@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { TestContext } from 'node:test';
+import { after, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 export const cliPath = fileURLToPath(new URL('../../dist/cli.js', import.meta.url));
@@ -130,12 +130,17 @@ export function tempRepo(t: TestContext, options: RepoOptions = {}): string {
   return repo;
 }
 
-/** Runs the built tool in `cwd`. `input` is what the tool reads, as if it were piped to it. */
+/**
+ * Runs the built tool in `cwd`. `input` is what the tool reads, as if it were piped to it.
+ *
+ * The tool runs on a machine with no coding agent (NO_AGENT, below), unless `extraEnv` names
+ * another home folder.
+ */
 export function runCli(cwd: string, args: string[], extraEnv: Record<string, string> = {}, input = ''): RunResult {
   const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, ...extraEnv },
+    env: { ...process.env, ...NO_AGENT, ...extraEnv },
     input,
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -196,6 +201,33 @@ export function noPersonalGitSettings(t: TestContext): Record<string, string> {
   writeFileSync(empty, '');
   return { GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: folder };
 }
+
+/**
+ * An environment in which the home folder of the user is a new one that holds only the folders
+ * named here. The tool finds a coding agent by the folder the agent keeps in the home folder,
+ * so this makes a machine with exactly these agents, whatever the machine of the tests has.
+ *
+ * The tool only looks into that folder and never writes there. So one such machine serves a
+ * whole test file: call this at the top of the file. The folder is removed when its tests end.
+ */
+export function homeWith(...folders: string[]): Record<string, string> {
+  const home = mkdtempSync(join(tmpdir(), 'gotreceipts-home-'));
+  after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  for (const folder of folders) mkdirSync(join(home, folder), { recursive: true });
+  // Node reads the home folder from HOME on Linux and macOS, and from USERPROFILE on Windows.
+  return { HOME: home, USERPROFILE: home };
+}
+
+/**
+ * The machine every test runs the tool on, unless the test names another: one with no coding
+ * agent.
+ *
+ * What "install" writes and what "doctor" reports depend on the agents of the machine. The
+ * machine of the person who runs the tests has some, and the machines of CI have none. A test
+ * that left this to the machine would mean one thing here and another there, and could pass
+ * on the one machine for ever. So a test that is about an agent says which one, with homeWith.
+ */
+export const NO_AGENT = homeWith();
 
 /**
  * An environment in which no temporary folder can be made: the place for them is a folder that
