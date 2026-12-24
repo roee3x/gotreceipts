@@ -46,6 +46,8 @@ gotreceipts gate
 
 A project with a `Dockerfile` can have its checks run inside its own image: `gotreceipts init --docker`. See [The checks in a Docker image](#the-checks-in-a-docker-image).
 
+A project on GitHub can have the door asked there too, for every pull request, in a file that a pull request cannot change: `gotreceipts init --github`. See [On the remote's side](#on-the-remotes-side).
+
 The policy it writes lists no signer. Until a key is added to it, nothing asks for a signature. `gotreceipts signer <name>` adds one, and [The lock](#the-lock) says what that closes.
 
 ## The stacks
@@ -100,7 +102,7 @@ The doors stand in one clone. With records on the remote, two more places can as
 
 | Command | What it does |
 |---|---|
-| `gotreceipts init` | Writes the first policy file of a project, from the stack that fits it. Never overwrites one |
+| `gotreceipts init` | Writes the first policy file of a project, from the stack that fits it. With `--github`, also the door and the audit for GitHub. Never overwrites a file |
 | `gotreceipts gate` | Runs the checks of one gate level on the current commit and writes a record of the result |
 | `gotreceipts verify` | Says whether a commit has what a branch asks for: a record that is good enough, and an approval where one is needed. Runs nothing |
 | `gotreceipts merge` | Merges a pull request on GitHub, only when its commit has what the target branch asks for, and only that commit |
@@ -336,6 +338,88 @@ A record lives inside the `.git` folder of the clone that made it. With `"travel
 
 With records on the remote, the question of the doors can be asked in a place the agent has no hand in.
 
+**On GitHub, written for you.** `gotreceipts init --github` writes two workflow files into `.github/workflows`. It never overwrites one that is there, and in a project that has its policy already it writes these two alone.
+
+| File | Runs | What it does |
+|---|---|---|
+| `gotreceipts-door.yml` | For every pull request | Asks the two commands of "Before a merge" below. Its check is named `GotReceipts door` |
+| `gotreceipts-audit.yml` | After a push to a branch the policy names exactly, like `main` | Runs the audit of "After a merge" below |
+
+Both install the tool from npm at one fixed version, and both can read the code and nothing else. The door holds nothing of the policy: it asks the tool, and the tool reads the policy from the target branch.
+
+The audit holds one thing of it, the names of its branches. A pattern of the policy, like `*` or `version/*`, is in the file as a comment, switched off. The audit is stricter than the push hook about a branch that is new: the hook has nothing to compare a new branch with, and the audit compares with the commit before. So on a branch that people push to themselves, a first push that changes a protected file would show red in the audit. Switch a pattern on where branches only take merges, like version branches.
+
+The door is a workflow of the kind `pull_request_target`. GitHub takes such a file from the default branch, never from the pull request. So a pull request cannot change the door that judges it, and the door does nothing until its file is on the default branch. It checks out nothing of the pull request and runs nothing of it: the commit is downloaded and read, as data.
+
+The files alone stop nothing. An owner of the repository tells GitHub three things, once. Here with the `gh` program, and each is also a page under Settings:
+
+1. **Allow the door to run.** In a public repository, GitHub blocks a workflow of that kind until an owner allows it. Until then the door does not start, and a pull request shows no check of it at all.
+
+   ```
+   gh api -X POST repos/<owner>/<repository>/actions/policies --input allow-the-door.json
+   ```
+
+   ```json
+   {
+     "name": "The GotReceipts door may run for pull requests",
+     "enforcement": "active",
+     "conditions": { "workflow_path": { "include": [".github/workflows/gotreceipts-door.yml"], "exclude": [] } },
+     "rules": [{ "type": "restrict_action_events", "parameters": { "allowed_events": ["pull_request_target"] } }]
+   }
+   ```
+
+2. **Require the door**, and 3. **forbid deleting your guarded branches on the host.** One set of rules does both. Name every guarded branch under `include`:
+
+   ```
+   gh api -X POST repos/<owner>/<repository>/rulesets --input guarded-branches.json
+   ```
+
+   ```json
+   {
+     "name": "Guarded branches",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": { "ref_name": { "include": ["refs/heads/main"], "exclude": [] } },
+     "rules": [
+       { "type": "deletion" },
+       { "type": "non_fast_forward" },
+       {
+         "type": "pull_request",
+         "parameters": {
+           "allowed_merge_methods": ["merge"],
+           "dismiss_stale_reviews_on_push": false,
+           "require_code_owner_review": false,
+           "require_last_push_approval": false,
+           "required_approving_review_count": 0,
+           "required_review_thread_resolution": false
+         }
+       },
+       {
+         "type": "required_status_checks",
+         "parameters": {
+           "do_not_enforce_on_create": true,
+           "strict_required_status_checks_policy": false,
+           "required_status_checks": [{ "context": "GotReceipts door", "integration_id": 15368 }]
+         }
+       }
+     ]
+   }
+   ```
+
+   `15368` is GitHub Actions: only an answer that GitHub Actions reports counts. `deletion` matters because a guarded branch that is deleted and pushed again counts as new, and brings its own rules. `allowed_merge_methods` is `merge` because the audit does not know a squash.
+
+What that closes was tried on GitHub on 2026-12-24, in a repository of a personal account, with a door of this form:
+
+| A pull request that | What happened |
+|---|---|
+| Has no record | The door is red, and the pull request is blocked |
+| Edits the door file so that it always says yes | The door of the default branch ran, not the edited one. Red, also because a protected file changed with no signature |
+| Brings a second check with the name of the door that always passes: finished before the real one, after it, and run once more | Blocked, all three times. One red answer under the required name is enough |
+| Posts a green commit status with the name of the door | Blocked |
+| Asks GitHub to rewrite the red answer of the door | GitHub refused the change |
+
+What it does not close: an owner can change the rules and the setting of step 1, and GitHub does not promise in writing what it does with two answers of one name. What was seen is what the table says. The audit is the second look: an entry that got past the door turns its run red afterwards.
+
 **Before a merge: a CI job.** Two commands, in a job that runs for pull requests:
 
 ```
@@ -516,11 +600,11 @@ A gate that hides its limits is worse than no gate. `gotreceipts doctor` prints 
 
 And on the remote's side:
 
-- **A pull request runs the CI files, and the tool, as the pull request itself has them.** One that edits them can take the door check out of its own run. The doors in the maintainer's clone still refuse it, because a change to the CI files is a change to a protected file. GitHub can also run the checks of a pull request with the files of the target branch. This repo does not do that yet.
+- **A CI job of the usual kind runs the CI files, and the tool, as the pull request itself has them.** A pull request that edits them can take the door check out of its own run. The doors in the maintainer's clone still refuse it, because a change to the CI files is a change to a protected file. The door that `gotreceipts init --github` writes closes this: GitHub takes it from the default branch, and the tool comes from npm. The door of this repo itself is still of the usual kind.
 - **The audit of a merge runs the files that merge brought**: the workflow, and the tool. A merge that changes the audit is not caught by it.
 - **A check on GitHub belongs to a commit, and not to a pull request.** When the same commit is offered to two branches, they share the check. The merge command asks for each target on its own.
 - **A pull request from a fork cannot send records.** The maintainer runs the gate on that commit and sends the record.
-- **A private repository needs a sign-in for `gotreceipts fetch` in CI.**
+- **A private repository needs a sign-in for `gotreceipts fetch` in CI.** The files that `init --github` writes keep the sign-in of their checkout for that, and it can only read. They were tried in a public repository, and not in a private one.
 
 ## This repo uses it on itself
 
