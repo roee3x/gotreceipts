@@ -6,8 +6,11 @@ import { repoRoot } from '../git.ts';
 import type { Io } from '../main.ts';
 import { readOptions } from '../options.ts';
 import { showPolicy } from '../policy/command.ts';
+import { loadPolicy } from '../policy/load.ts';
 import { parsePolicy } from '../policy/parse.ts';
-import { DEFAULT_DOCKER_FILE, POLICY_FILE_NAME } from '../policy/policy.ts';
+import { DEFAULT_DOCKER_FILE, POLICY_FILE_NAME, type Policy } from '../policy/policy.ts';
+import { readVersion } from '../version.ts';
+import { AUDIT_FILE, auditBranches, DOOR_FILE, githubNotes, NO_BRANCH_FOR_THE_AUDIT, writeGithubFiles } from './github.ts';
 import { readStacks, recognised, stacksFolder, type Stack } from './stacks.ts';
 
 /**
@@ -20,7 +23,10 @@ import { readStacks, recognised, stacksFolder, type Stack } from './stacks.ts';
  * With --docker, one section is added to that text, and nothing else in it changes: the stack
  * says which checks run, the section says that they run inside the project's Docker image.
  *
- * It never overwrites. A policy that is already there is the user's, whatever is in it.
+ * With --github, two workflow files are written as well: see github.ts. A project that has
+ * its policy already gets the two files alone.
+ *
+ * It never overwrites. A file that is already there is the user's, whatever is in it.
  */
 
 export const INIT_USAGE = [
@@ -39,14 +45,21 @@ export const INIT_USAGE = [
   '  --docker        The checks run inside the Docker image of the project: the one that the',
   `                  ${DEFAULT_DOCKER_FILE} at its top builds. The policy of the stack gets one more`,
   '                  section, "docker", and the gate then builds the image from each commit',
+  '  --github        Also write two workflow files for GitHub:',
+  `                    ${DOOR_FILE}   judges every pull request. GitHub`,
+  '                      takes it from the default branch, so a pull request cannot change it',
+  `                    ${AUDIT_FILE}  looks back after a push to a`,
+  '                      branch the policy names exactly',
+  '                  The command then says what GitHub has to be told before the door counts.',
+  '                  In a project that has its policy file already, only these two are written',
   '  --list          List the stacks and what each is recognised by. Writes nothing',
   '  -h, --help      Show this help',
   '',
-  'A policy file that is already there is never overwritten.',
+  'A file that is already there is never overwritten: not the policy, and not a workflow file.',
   'The policy that is written lists no signer. Until a key is added to it, nothing asks for a',
   'signature. "gotreceipts signer <name>" adds one.',
   '',
-  'Exit codes: 0 = the policy file was written, or the list was shown, 1 = nothing was written, 2 = the command could not run.',
+  'Exit codes: 0 = a file was written, or the list was shown, 1 = nothing was written, 2 = the command could not run.',
 ].join('\n');
 
 /** The list of stacks: each with its summary, and under it what it is recognised by. */
@@ -101,13 +114,48 @@ export function withDockerSection(policyText: string): string | undefined {
   return `${policyText.slice(0, at)}  "docker": { "file": "${DEFAULT_DOCKER_FILE}" },\n${policyText.slice(at)}`;
 }
 
+/**
+ * Writes the two workflow files for GitHub, and says what happened to each. `alreadyWrote`
+ * says whether this run wrote the policy file before: when it did not, and both files are
+ * there too, the run wrote nothing at all, and that is a refusal like every "nothing was
+ * written" of this command.
+ */
+function writeForGithub(root: string, io: Io, policy: Pick<Policy, 'tiers'>, alreadyWrote: boolean): ExitCode {
+  const version = readVersion();
+  const branches = auditBranches(policy.tiers);
+  const outcomes = writeGithubFiles(root, version, branches);
+  for (const { path, is } of outcomes) {
+    if (is === 'written') io.out(`Written: ${path}`);
+    if (is === 'there') io.out(`Already there, and left as it is: ${path}`);
+    if (is === 'no branch') {
+      io.out(`Not written: ${path}`);
+      for (const line of NO_BRANCH_FOR_THE_AUDIT) io.out(line);
+    }
+  }
+  if (outcomes.some(({ is }) => is === 'there')) {
+    io.out('"init" never overwrites a file. To get a file as this version of the tool writes it, delete it and run this again.');
+  }
+
+  const wrote = outcomes.filter(({ is }) => is === 'written');
+  if (wrote.length > 0) {
+    const auditWritten = wrote.some(({ path }) => path === AUDIT_FILE);
+    io.out('');
+    for (const line of githubNotes(version, auditWritten ? branches : undefined)) io.out(line);
+    return EXIT.PASS;
+  }
+  if (alreadyWrote) return EXIT.PASS;
+  io.out('Nothing was written.');
+  return EXIT.REFUSED;
+}
+
 export async function initCommand(args: readonly string[], io: Io): Promise<ExitCode> {
-  const start = readOptions({ command: 'init', usage: INIT_USAGE, values: ['stack'], switches: ['list', 'docker'] }, args, io);
+  const start = readOptions({ command: 'init', usage: INIT_USAGE, values: ['stack'], switches: ['list', 'docker', 'github'] }, args, io);
   if (start.done) return start.code;
   const { options, cannotRun } = start;
 
   if (options.list === true && options.stack !== undefined) return cannotRun('give --list or --stack, not both');
   if (options.list === true && options.docker === true) return cannotRun('give --list or --docker, not both');
+  if (options.list === true && options.github === true) return cannotRun('give --list or --github, not both');
 
   const shipped = readStacks(stacksFolder());
   if (!shipped.ok) return cannotRun(...shipped.errors);
@@ -127,6 +175,14 @@ export async function initCommand(args: readonly string[], io: Io): Promise<Exit
   if (root === undefined) return cannotRun('this folder is not inside a git repository. Make it one first: git init');
 
   const path = join(root, POLICY_FILE_NAME);
+  if (existsSync(path) && options.github === true) {
+    // A project that has its policy gets the two files alone. The audit is written for the
+    // branches that policy names, so it has to be one the tool can read.
+    const own = loadPolicy(root);
+    if (!own.ok) return cannotRun(...own.errors, 'the audit is written for the branches the policy names, so the policy has to be right first');
+    io.out(`gotreceipts init: ${POLICY_FILE_NAME} is already there, and is left as it is.`);
+    return writeForGithub(root, io, own.policy, false);
+  }
   if (existsSync(path)) {
     io.out(`gotreceipts init: REFUSED: ${POLICY_FILE_NAME} is already there, and "init" never overwrites a policy.`);
     io.out('To see what it says: gotreceipts policy');
@@ -182,5 +238,8 @@ export async function initCommand(args: readonly string[], io: Io): Promise<Exit
   io.out(`  1. Make ${POLICY_FILE_NAME} fit the project, then commit it. "gotreceipts policy" shows what the gate will do.`);
   io.out('  2. gotreceipts install   puts the hooks into this clone');
   io.out('  3. gotreceipts gate      runs the checks and writes the record');
-  return EXIT.PASS;
+  if (options.github !== true) return EXIT.PASS;
+
+  io.out('');
+  return writeForGithub(root, io, parsed.policy, true);
 }
