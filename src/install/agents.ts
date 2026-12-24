@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import type { Agent } from './agent.ts';
 import { claudeCode } from './claude-code.ts';
+import { codex } from './codex.ts';
 
 /**
  * The coding agents the tool knows, and the one question that decides which of them count in
@@ -15,7 +16,7 @@ import { claudeCode } from './claude-code.ts';
  */
 
 /** The agents the tool knows, in the order they are reported. */
-export const AGENTS: readonly Agent[] = [claudeCode];
+export const AGENTS: readonly Agent[] = [claudeCode, codex];
 
 /** The word that stands for every agent the tool knows, after "--agent". */
 export const EVERY_AGENT = 'all';

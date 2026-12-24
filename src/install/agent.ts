@@ -24,8 +24,18 @@ export interface Agent {
   readonly hookFile: string;
   /** The file it reads the skill from, relative to the top of the repository. */
   readonly skillFile: string;
+  /**
+   * True when the agent can ask its user before it edits a protected file. An agent that
+   * cannot ask edits the file, and its user is shown a warning. The report tells the two apart.
+   */
+  readonly asksBeforeAnEdit: boolean;
   /** What a person has to do before the agent calls a hook that was just written. Left out when nothing. */
-  readonly afterInstall?: string;
+  readonly afterInstall?: readonly string[];
+  /**
+   * What must be true before the agent calls its hook, and the tool cannot see. It is said
+   * under a hook that is in place, so that "in place" does not read as more than was seen.
+   */
+  readonly unseen?: string;
   readonly readHook: (root: string) => AgentState;
   readonly installHook: (root: string, launcher: Launcher) => AgentInstall;
   readonly uninstallHook: (root: string) => AgentUninstall;

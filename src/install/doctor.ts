@@ -150,14 +150,18 @@ export function inspect(root: string, policy: Policy): Inspection {
   };
 }
 
-/** The four facts the two lists and the verdict turn on. */
+/** The facts the two lists and the verdict turn on. */
 interface Standing {
   /** The push hook is in place and can find its tool, or the shared hook holds the line that calls the tool. */
   readonly pushHook: boolean;
   /** The agents whose hook stops the merge commands. A hook of an older version still does. */
   readonly stopped: readonly Agent[];
-  /** The agents whose hook is the one this version writes, so it also asks about edits of protected files. */
+  /** The agents whose hook is the one this version writes, so it is also called before an edit of a file. */
+  readonly current: readonly Agent[];
+  /** Those of them that ask their user before an edit of a protected file. */
   readonly asked: readonly Agent[];
+  /** Those of them that cannot ask. They edit the file, and their user is shown a warning. */
+  readonly warned: readonly Agent[];
   /** The policy lists a signer, so an approval can be asked for. */
   readonly locked: boolean;
 }
@@ -165,10 +169,13 @@ interface Standing {
 function standingOf(inspection: Inspection): Standing {
   const withHook = (...states: AgentFinding['state'][]): Agent[] =>
     inspection.agents.filter((report) => states.includes(report.hook.state)).map((report) => report.agent);
+  const current = withHook('installed');
   return {
     pushHook: inspection.prePush.state === 'installed' || inspection.prePush.state === 'shared',
     stopped: withHook('installed', 'outdated'),
-    asked: withHook('installed'),
+    current,
+    asked: current.filter((agent) => agent.asksBeforeAnEdit),
+    warned: current.filter((agent) => !agent.asksBeforeAnEdit),
     locked: inspection.signers.length > 0,
   };
 }
@@ -280,7 +287,8 @@ function hookLines(finding: HookFinding): string[] {
 function agentLines({ agent, hook }: AgentReport): string[] {
   switch (hook.state) {
     case 'installed':
-      return ['INSTALLED'];
+      // The entry is in the file. Whether the agent runs it can depend on something the tool cannot see.
+      return ['INSTALLED', ...(agent.unseen === undefined ? [] : [agent.unseen])];
     case 'outdated':
       return [
         'OUT OF DATE: the entry was written by an older version of the tool',
@@ -413,8 +421,12 @@ function stops(inspection: Inspection): Point[] {
 
 /** What this clone does not stop, whatever is installed. Said as plainly as the first list. */
 function doesNotStop(inspection: Inspection): Point[] {
-  const { stopped, locked } = standingOf(inspection);
+  const { stopped, warned, locked } = standingOf(inspection);
   const who = namesOf(stopped);
+  // What happens to a change of a protected file that no hook stopped or asked about.
+  const atTheDoor = locked
+    ? 'Such a change is named, and refused without an approval, by the push hook and the merge command.'
+    : 'Such a change is named in the output of the gate, the push hook and the merge command.';
   return [
     ['"git push --no-verify" typed by a person. That option skips every git hook.'],
     [
@@ -445,12 +457,15 @@ function doesNotStop(inspection: Inspection): Point[] {
           'A change to the policy file that was merged like any other change. From then on it is the policy.',
           'Listing a signer in the policy (approval.signers) closes this: such a change then needs a signature.',
         ],
-    [
-      'A protected file that is changed by a shell command. The agent hook sees only the edit tools.',
-      locked
-        ? 'Such a change is named, and refused without an approval, by the push hook and the merge command.'
-        : 'Such a change is named in the output of the gate, the push hook and the merge command.',
-    ],
+    ...(warned.length === 0
+      ? []
+      : [
+          [
+            `${namesOf(warned)} changing a protected file with its edit tools. ${warned.length === 1 ? 'It' : 'Each'} cannot ask the user first, so the edit goes on, and the user is shown a warning.`,
+            atTheDoor,
+          ],
+        ]),
+    ['A protected file that is changed by a shell command. The agent hook sees only the edit tools.', atTheDoor],
   ];
 }
 
@@ -458,12 +473,12 @@ function doesNotStop(inspection: Inspection): Point[] {
 
 /** The parts that are not in place. An empty list means everything is. */
 function missingOf(inspection: Inspection): string[] {
-  const { pushHook, stopped, asked } = standingOf(inspection);
+  const { pushHook, stopped, current } = standingOf(inspection);
   return [
     ...(pushHook ? [] : ['the push hook']),
     ...inspection.agents
       .map((report) => report.agent)
-      .filter((agent) => !asked.includes(agent))
+      .filter((agent) => !current.includes(agent))
       // A hook of an older version is in place, and it is not the current one.
       .map((agent) => (stopped.includes(agent) ? `the current ${agent.title} hook` : `the ${agent.title} hook`)),
   ];
