@@ -52,6 +52,38 @@ A project on GitHub can have the door asked there too, for every pull request, i
 
 The policy it writes lists no signer. Until a key is added to it, nothing asks for a signature. `gotreceipts signer <name>` adds one, and [The lock](#the-lock) says what that closes.
 
+## Let your agent install it
+
+A coding agent can do the steps above for you. Open your project with it and say:
+
+```
+Install GotReceipts in this project. Follow the part "Let your agent install it"
+of its README: https://github.com/roee3x/gotreceipts
+```
+
+The rest of this part is written for the agent.
+
+**For the agent.** Run these in the repository of the user's project, in this order. When a step does not end as it says here, stop and tell the user.
+
+1. `node --version` and `git --version`. Node has to be 22 or newer.
+2. `npm install -g gotreceipts`. Do not use `npx`: the hooks call the tool at the place where it is installed.
+3. `gotreceipts init`, when the project has no `gotreceipts.json` yet. It writes the policy and prints what the gate will do with it. When it writes nothing and lists the stacks, ask the user which one. Do not pick one for them.
+4. `gotreceipts install`. It puts in the push hook, and the hook and the skill of every agent it finds. Its line `coding agents:` names them. When you are not named there, run it again with `--agent` and your name: `claude-code`, `codex`, `antigravity` or `opencode`. When you are none of these, run `gotreceipts install --agents-md`: it writes the rules into `AGENTS.md`, and stops nothing.
+5. Commit `gotreceipts.json`, on the branch the user works on, and `AGENTS.md` when step 4 wrote it. The gate runs on a commit.
+6. `gotreceipts gate`, and then `gotreceipts doctor`.
+
+Then tell the user three things:
+
+- The last line of `gate` and the last line of `doctor`, word for word. A step that could not run is not a pass.
+- What `doctor` lists under "It does not stop".
+- To start a new session with you. An agent reads its hooks when it starts, so until then yours is not on. `install` also says when your agent needs more, such as the user's trust in the project.
+
+Three things are the user's, and not yours:
+
+- **The checks.** The policy that `init` wrote is a start. When a check fails on the project as it is, say which one and why, and ask before you change the policy. Do not take a check out to get to `PASS`.
+- **The key.** `gotreceipts signer <name>` makes the key that signs approvals. It belongs to a person, and they run it in their own terminal.
+- **The remote.** `gotreceipts init --github` writes the door for pull requests, and names the settings GitHub has to be given. Offer it. The settings are the user's to change.
+
 ## The stacks
 
 A stack is a folder in [`stacks/`](stacks): a policy, the files a project is recognised by, and a page.
