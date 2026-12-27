@@ -1,6 +1,7 @@
 // Outside-in tests for the hook Codex calls before it runs a shell command or changes files.
 // The input is the JSON Codex sends, as its hooks page and the schema in its source describe it
-// (both read on 2026-12-23). No Codex was at hand, so these tests hold the hook to those two.
+// (both read on 2026-12-23). These tests hold the hook to those two. On 2026-12-27 the real
+// program, Codex 0.180.0, ran the hook for commands and for a patch.
 
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -46,12 +47,16 @@ function hook(repo: string, input: string, name = 'codex') {
 }
 
 interface Answer {
-  readonly systemMessage?: string;
   readonly hookSpecificOutput?: Record<string, string>;
 }
 
 function answerOf(stdout: string): Answer {
   return JSON.parse(stdout) as Answer;
+}
+
+/** What the agent is told about a refused call. Empty when the hook gave no answer. */
+function reasonOf(stdout: string): string {
+  return stdout === '' ? '' : (answerOf(stdout).hookSpecificOutput?.['permissionDecisionReason'] ?? '');
 }
 
 // --- shell commands ---
@@ -130,28 +135,42 @@ const POLICY = {
   protected: ['checks', 'ci/*.yml'],
 };
 
-test('a patch of a protected file is not refused: Codex cannot ask its user, so the edit goes on and both are told', (t) => {
+test('a patch of a protected file is refused: Codex cannot ask its user, and a question nobody was asked is not a yes', (t) => {
   const repo = tempRepo(t, { policy: POLICY });
   const result = hook(repo, patching(repo, changed('gotreceipts.json')));
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
 
   const answer = answerOf(result.stdout);
-  // No decision at all. "ask" is one Codex does not support: it would take the hook for failed.
-  assert.deepEqual(Object.keys(answer), ['systemMessage', 'hookSpecificOutput']);
-  assert.deepEqual(Object.keys(answer.hookSpecificOutput ?? {}), ['hookEventName', 'additionalContext']);
+  // The form of every other refusal, and nothing else. "ask" is a decision Codex does not
+  // support: it would take the hook for failed, and go on with the patch.
+  assert.deepEqual(Object.keys(answer), ['hookSpecificOutput']);
+  assert.deepEqual(Object.keys(answer.hookSpecificOutput ?? {}), ['hookEventName', 'permissionDecision', 'permissionDecisionReason']);
   assert.equal(answer.hookSpecificOutput?.['hookEventName'], 'PreToolUse');
+  assert.equal(answer.hookSpecificOutput?.['permissionDecision'], 'deny');
 
-  // The user is shown a warning.
-  assert.match(answer.systemMessage ?? '', /^GotReceipts: "gotreceipts\.json" is a protected file\. It is part of this repository's merge gate\./);
-  assert.match(answer.systemMessage ?? '', /This agent cannot ask you before it edits a file, so the edit goes on\./);
-  assert.match(answer.systemMessage ?? '', /it needs the approval of the owner before it can be merged\./);
-  assert.match(answer.systemMessage ?? '', /Undo the edit if you did not want the gate itself changed\.$/);
+  // The agent is told what the file is, why the edit is refused, and whose change it is.
+  const told = reasonOf(result.stdout);
+  assert.match(told, /^GotReceipts: "gotreceipts\.json" is a protected file\. It is part of this repository's merge gate\./);
+  assert.match(told, /it needs the approval of the owner before it can be merged\./);
+  assert.match(told, /This agent cannot ask the user before it edits a file, so the edit is refused\./);
+  assert.match(told, /Tell the user which change you wanted to make, and why\. They make it themselves, or with a coding agent that asks them first\./);
+  assert.match(told, /Do not look for another way to change it\.$/);
+});
 
-  // And the agent is told what it is touching.
-  const told = answer.hookSpecificOutput?.['additionalContext'] ?? '';
-  assert.match(told, /^GotReceipts: "gotreceipts\.json" is a protected file\./);
-  assert.match(told, /Tell the user that you are changing it, and why\./);
-  assert.match(told, /The approval is for the owner to give\. Do not try to make one\.$/);
+test('where Claude Code asks its user, Codex is refused, and both are told the same about the file', (t) => {
+  const repo = tempRepo(t, { policy: POLICY });
+  const codex = answerOf(hook(repo, patching(repo, changed('checks/pass.js'))).stdout).hookSpecificOutput ?? {};
+  const edit = JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: join(repo, 'checks', 'pass.js') }, cwd: repo });
+  const claudeCode = answerOf(hook(repo, edit, 'claude-code').stdout).hookSpecificOutput ?? {};
+
+  assert.equal(claudeCode['permissionDecision'], 'ask');
+  assert.equal(codex['permissionDecision'], 'deny');
+  const aboutTheFile =
+    'GotReceipts: "checks/pass.js" is a protected file. It is part of this repository\'s merge gate. ' +
+    'A change to it changes what every later commit has to pass, and it needs the approval of the owner before it can be merged. ';
+  assert.equal(claudeCode['permissionDecisionReason'], `${aboutTheFile}Allow this edit only if you want the gate itself changed.`);
+  assert.ok(codex['permissionDecisionReason']?.startsWith(`${aboutTheFile}This agent cannot ask the user`), codex['permissionDecisionReason']);
 });
 
 test('every file a patch names is looked at: a new one, a deleted one, a changed one, and the new name of a moved one', (t) => {
@@ -172,7 +191,8 @@ test('every file a patch names is looked at: a new one, a deleted one, a changed
   ];
   for (const [input, path] of cases) {
     const result = hook(repo, input);
-    assert.ok((answerOf(result.stdout).systemMessage ?? '').startsWith(`GotReceipts: "${path}" is a protected file.`), `${path}: ${result.stdout}`);
+    assert.equal(answerOf(result.stdout).hookSpecificOutput?.['permissionDecision'], 'deny', path);
+    assert.ok(reasonOf(result.stdout).startsWith(`GotReceipts: "${path}" is a protected file.`), `${path}: ${result.stdout}`);
   }
 });
 
@@ -180,13 +200,11 @@ test('a patch of several files names every protected one among them, once', (t) 
   const repo = tempRepo(t, { policy: POLICY });
   const result = hook(repo, patching(repo, changed('data.txt'), changed('gotreceipts.json'), added('checks/x.js'), changed('./gotreceipts.json')));
 
-  const answer = answerOf(result.stdout);
-  assert.match(
-    answer.systemMessage ?? '',
-    /^GotReceipts: "gotreceipts\.json" and "checks\/x\.js" are protected files\. They are part of this repository's merge gate\./,
-  );
-  assert.match(answer.systemMessage ?? '', /A change to them changes what every later commit has to pass/);
-  assert.match(answer.hookSpecificOutput?.['additionalContext'] ?? '', /Tell the user that you are changing them, and why\./);
+  const told = reasonOf(result.stdout);
+  assert.equal(answerOf(result.stdout).hookSpecificOutput?.['permissionDecision'], 'deny');
+  assert.match(told, /^GotReceipts: "gotreceipts\.json" and "checks\/x\.js" are protected files\. They are part of this repository's merge gate\./);
+  assert.match(told, /A change to them changes what every later commit has to pass/);
+  assert.match(told, /Do not look for another way to change them\.$/);
 });
 
 test('a patch of other files gets no answer at all, also when its text holds a command that is refused as a command', (t) => {
@@ -218,7 +236,7 @@ test('a patch that names no folder, or an empty one, is counted from the folder 
   const repo = tempRepo(t, { policy: POLICY });
   for (const cwd of [undefined, '', 7]) {
     const input = JSON.stringify({ tool_name: 'apply_patch', cwd, tool_input: { command: patch(changed('gotreceipts.json')) } });
-    assert.match(answerOf(hook(repo, input).stdout).systemMessage ?? '', /^GotReceipts: "gotreceipts\.json" is a protected file\./, input);
+    assert.match(reasonOf(hook(repo, input).stdout), /^GotReceipts: "gotreceipts\.json" is a protected file\./, input);
   }
 });
 

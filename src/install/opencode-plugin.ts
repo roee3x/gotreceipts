@@ -9,14 +9,11 @@ import type { Launcher } from './hook-script.ts';
  * and passes the answer on. Nothing is decided in the plugin. What is refused, and what is
  * said, is decided in ../hook/opencode.ts, with the rules every agent shares.
  *
- * The plugin does four things with the answer:
+ * The plugin does three things with the answer:
  *
  *   A refusal: it throws an error with the reason. OpenCode then does not run the call, and
- *   gives the text of the error to the agent.
- *
- *   A warning (an edit of a protected file, which OpenCode cannot be made to ask about): it
- *   has OpenCode show the user the warning, lets the call go on, and adds the words for the
- *   agent to what the agent is told the tool returned.
+ *   gives the text of the error to the agent. An edit of a protected file is such a refusal:
+ *   OpenCode cannot be made to ask about it.
  *
  *   Nothing: the call goes on.
  *
@@ -32,13 +29,12 @@ import type { Launcher } from './hook-script.ts';
  *
  * Tried on 2026-12-23 with the real program, opencode 1.18.2 and 1.19.6: a file in this form
  * was loaded, "tool.execute.before" was called with the name of the tool and its arguments, an
- * error thrown there stopped the call and reached the agent word for word, a program was
- * started from the plugin, and words added in "tool.execute.after" reached the agent. The
- * warning was seen as far as OpenCode sends it on: as the event "tui.toast.show", with the
- * whole text, among the events of its server. That is the event its window shows as a short
- * message. The window itself was not looked at: the trial ran without one. One thing was
- * found the hard way: a plugin that asks OpenCode for something while it is being loaded
- * hangs OpenCode. This one asks nothing then.
+ * error thrown there stopped the call and reached the agent word for word, and a program was
+ * started from the plugin. A warning for the user was seen as far as OpenCode sends it on: as
+ * the event "tui.toast.show", with the whole text, among the events of its server. That is
+ * the event its window shows as a short message. The window itself was not looked at: the
+ * trial ran without one. One thing was found the hard way: a plugin that asks OpenCode for
+ * something while it is being loaded hangs OpenCode. This one asks nothing then.
  */
 
 /** The line that marks a plugin file as written by this tool. A file without it is someone else's. */
@@ -90,9 +86,6 @@ export function pluginText(launcher: Launcher): string {
     'export default {',
     "  id: 'gotreceipts',",
     '  async server({ client, directory }) {',
-    '    // What the agent is told after an edit that went on, by the id of the call.',
-    '    const told = new Map();',
-    '',
     '    // Shows the user a warning. It is not waited for, and it may fail: a warning never holds up a call.',
     '    const show = (message) => {',
     '      Promise.resolve()',
@@ -107,16 +100,6 @@ export function pluginText(launcher: Launcher): string {
     '        if (answer === undefined) return show(COULD_NOT_RUN);',
     '        // An error thrown here stops the call, and OpenCode gives its text to the agent.',
     "        if (answer.decision === 'deny') throw new Error(answer.reason);",
-    "        if (answer.decision === 'warn') {",
-    '          show(answer.toUser);',
-    '          told.set(input.callID, answer.toAgent);',
-    '        }',
-    '      },',
-    "      'tool.execute.after': async (input, output) => {",
-    '        const words = told.get(input.callID);',
-    '        if (words === undefined) return;',
-    '        told.delete(input.callID);',
-    "        output.output = typeof output.output === 'string' && output.output !== '' ? output.output + '\\n\\n' + words : words;",
     '      },',
     '    };',
     '  },',

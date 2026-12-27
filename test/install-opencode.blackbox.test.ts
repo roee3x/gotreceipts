@@ -76,14 +76,15 @@ test('install says when OpenCode loads the plugin, and doctor says that OpenCode
   assert.match(doctor.stdout, /^ {2}OpenCode skill {6}INSTALLED$/m);
   assert.equal(lastLine(doctor.stdout), IN_PLACE);
 
-  // The commands are stopped. An edit of a protected file is not: OpenCode cannot be made to ask.
+  // The commands are stopped, and so is an edit of a protected file: OpenCode cannot be made to ask, so it is refused.
   const [stops = '', doesNot = ''] = doctor.stdout.split('It does not stop:');
   assert.match(stops, /- OpenCode running a bare "gh pr merge", or the same merge through "gh api"\.\n {4}It is told to use "gotreceipts merge"/);
-  assert.doesNotMatch(stops, /changing a protected file/);
+  assert.doesNotMatch(stops, /without a question to the user first/);
   assert.match(
-    doesNot,
-    /- OpenCode changing a protected file with its edit tools\. It cannot ask the user first, so the edit goes on, and the user is shown a warning\./,
+    stops,
+    /- OpenCode changing a protected file with its edit tools \(the policy file and 1 more that the policy lists\)\.\n {4}It cannot ask the user first, so the edit is refused, and it is told to hand the change to the user\./,
   );
+  assert.doesNotMatch(doesNot, /OpenCode changing a protected file/);
 });
 
 test('the plugins the project has in that folder are kept, and uninstall takes out only the file the tool wrote', (t) => {
@@ -217,7 +218,11 @@ test('three agents that read the skill from the same file get it once, and the t
   const [stops = '', doesNot = ''] = result.stdout.split('It does not stop:');
   assert.match(stops, /- Codex, Antigravity and OpenCode running a bare "gh pr merge"/);
   assert.match(stops, /- Antigravity changing a protected file with its edit tools, without a question to the user first/);
-  assert.match(doesNot, /- Codex and OpenCode changing a protected file with their edit tools\. They cannot ask the user first, so the edit goes on, and the user is shown a warning\./);
+  assert.match(
+    stops,
+    /- Codex and OpenCode changing a protected file with their edit tools \(the policy file and 1 more that the policy lists\)\.\n {4}They cannot ask the user first, so the edit is refused, and each is told to hand the change to the user\./,
+  );
+  assert.doesNotMatch(doesNot, /changing a protected file/);
 
   const removed = on(WITH_TWO_MORE, repo, 'uninstall');
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
