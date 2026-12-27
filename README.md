@@ -236,7 +236,7 @@ has a valid record, and then merges exactly that commit. If it refuses, do what
 its last lines say. Do not look for another way to merge.
 ```
 
-The same merge through `gh api` is stopped too, and so are `git push --no-verify`, a push that names another hooks folder, and the three commands that are for a person: `gotreceipts approve`, `signer` and `uninstall`. Before the agent changes a protected file with its edit tools, the user is asked, where the agent lets a hook ask.
+The same merge through `gh api` is stopped too, and so are `git push --no-verify`, a push that names another hooks folder, and the three commands that are for a person: `gotreceipts approve`, `signer` and `uninstall`. Before the agent changes a protected file with its edit tools, the user is asked, where the agent lets a hook ask. Where it does not, the edit is refused.
 
 - The hook knows a short list of commands, on purpose. Stopping a known command is reliable. Guessing what any shell line will do is not.
 - It is the early "no", not a lock. The git hook and the merge command are the checkpoints, and they hold whatever agent is used, and with none.
@@ -247,13 +247,13 @@ The same merge through `gh api` is stopped too, and so are `git push --no-verify
 | Agent | Its hook | Before it edits a protected file | Its skill | Tried |
 |---|---|---|---|---|
 | Claude Code | One entry in `.claude/settings.local.json` | The user is asked | `.claude/skills/gotreceipts/SKILL.md` | In daily use: this repo is built with it |
-| Codex | One entry in `.codex/hooks.json` | It cannot be made to ask. The edit goes on, and the user is shown a warning | `.agents/skills/gotreceipts/SKILL.md` | Not with the program. It is built from the documentation of Codex |
-| Antigravity | One entry in `.agents/hooks.json` | The user is asked | The same file as Codex | With its command-line program, version 1.0.10 |
-| OpenCode | A plugin, `.opencode/plugins/gotreceipts.js` | It cannot be made to ask. The edit goes on, and the user is shown a warning | The same file as Codex | With the program, versions 1.18.2 and 1.19.6 |
+| Codex | One entry in `.codex/hooks.json` | It cannot be made to ask, so the edit is refused | `.agents/skills/gotreceipts/SKILL.md` | With the program, version 0.180.0, for the commands. The refusal of an edit was not seen with the program |
+| Antigravity | One entry in `.agents/hooks.json` | The user is asked | The same file as Codex | With its command-line program, versions 1.0.10 and 1.6.4 |
+| OpenCode | A plugin, `.opencode/plugins/gotreceipts.js` | It cannot be made to ask, so the edit is refused | The same file as Codex | With the program, versions 1.18.2 and 1.19.6 |
 
 - Codex runs the hook of a project only after you trusted it there, with `/hooks`. Antigravity runs it only in a project you trust. The tool cannot see whether you did, and `doctor` says so.
 - OpenCode keeps files of its own in `.opencode`, next to the plugin. They are not this tool's.
-- Where the agent cannot ask, the change to a protected file is not lost from sight: the push hook and the merge command name it, and refuse it without an approval.
+- An agent that cannot ask is told to hand the change to you. You make it yourself, or with an agent that asks you first. A question that nobody was asked is not a yes.
 - These files hold a path of this machine, so they are kept out of git.
 - For an agent that has no hooks and reads `AGENTS.md`, `gotreceipts install --agents-md` writes a short block into that file. It tells the agent the rules, and stops nothing.
 
@@ -648,7 +648,6 @@ A gate that hides its limits is worse than no gate. `gotreceipts doctor` prints 
 - **A key that is not kept well.** An approval made with a key that needs no passphrase, or that sits unlocked in the background, can be made by whatever runs on that machine. The signature is as strong as the key is kept.
 - **A protected file that is changed by a shell command.** The agent hook sees only the edit tools. Such a change is still named, and refused without an approval, by the push hook and the merge command.
 - **A coding agent the tool has no hook for.** The git hook, the merge command and the approval work whoever pushes or merges. The agent hook is the early "no", and it exists for four agents: see [The agent](#the-agent). Another agent is not told "no" early.
-- **An agent that cannot be made to ask.** Codex and OpenCode change a protected file with a warning to the user, and no question. The push hook and the merge command still refuse that change without an approval.
 - **An agent hook that the agent does not run.** Codex and Antigravity run the hook of a project only where the user trusts it. The tool cannot see whether they do.
 
 And on the remote's side:
