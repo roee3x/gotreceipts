@@ -163,8 +163,8 @@ interface Standing {
   readonly current: readonly Agent[];
   /** Those of them that ask their user before an edit of a protected file. */
   readonly asked: readonly Agent[];
-  /** Those of them that cannot ask. They edit the file, and their user is shown a warning. */
-  readonly warned: readonly Agent[];
+  /** Those of them that cannot ask. They are refused the edit. */
+  readonly refused: readonly Agent[];
   /** The policy lists a signer, so an approval can be asked for. */
   readonly locked: boolean;
 }
@@ -178,7 +178,7 @@ function standingOf(inspection: Inspection): Standing {
     stopped: withHook('installed', 'outdated'),
     current,
     asked: current.filter((agent) => agent.asksBeforeAnEdit),
-    warned: current.filter((agent) => !agent.asksBeforeAnEdit),
+    refused: current.filter((agent) => !agent.asksBeforeAnEdit),
     locked: inspection.signers.length > 0,
   };
 }
@@ -387,8 +387,9 @@ function protectedSummary(inspection: Inspection): string {
 
 /** What this clone stops. Every point follows from a hook that is in place. */
 function stops(inspection: Inspection): Point[] {
-  const { pushHook, stopped, asked, locked } = standingOf(inspection);
+  const { pushHook, stopped, asked, refused, locked } = standingOf(inspection);
   const points: Point[] = [];
+  const its = (agents: readonly Agent[]): string => (agents.length === 1 ? 'its' : 'their');
 
   if (pushHook) {
     points.push(
@@ -418,7 +419,14 @@ function stops(inspection: Inspection): Point[] {
   }
   if (asked.length > 0) {
     points.push([
-      `${namesOf(asked)} changing a protected file with its edit tools, without a question to the user first (${protectedSummary(inspection)}).`,
+      `${namesOf(asked)} changing a protected file with ${its(asked)} edit tools, without a question to the user first (${protectedSummary(inspection)}).`,
+    ]);
+  }
+  if (refused.length > 0) {
+    const [they, each] = refused.length === 1 ? ['It', 'it is'] : ['They', 'each is'];
+    points.push([
+      `${namesOf(refused)} changing a protected file with ${its(refused)} edit tools (${protectedSummary(inspection)}).`,
+      `${they} cannot ask the user first, so the edit is refused, and ${each} told to hand the change to the user.`,
     ]);
   }
   return points.length > 0 ? points : [['Nothing. No hook of this tool is in place.']];
@@ -426,9 +434,9 @@ function stops(inspection: Inspection): Point[] {
 
 /** What this clone does not stop, whatever is installed. Said as plainly as the first list. */
 function doesNotStop(inspection: Inspection): Point[] {
-  const { stopped, warned, locked } = standingOf(inspection);
+  const { stopped, locked } = standingOf(inspection);
   const who = namesOf(stopped);
-  // What happens to a change of a protected file that no hook stopped or asked about.
+  // What happens to a change of a protected file that no hook saw.
   const atTheDoor = locked
     ? 'Such a change is named, and refused without an approval, by the push hook and the merge command.'
     : 'Such a change is named in the output of the gate, the push hook and the merge command.';
@@ -462,14 +470,6 @@ function doesNotStop(inspection: Inspection): Point[] {
           'A change to the policy file that was merged like any other change. From then on it is the policy.',
           'Listing a signer in the policy (approval.signers) closes this: such a change then needs a signature.',
         ],
-    ...(warned.length === 0
-      ? []
-      : [
-          [
-            `${namesOf(warned)} changing a protected file with ${warned.length === 1 ? 'its' : 'their'} edit tools. ${warned.length === 1 ? 'It' : 'They'} cannot ask the user first, so the edit goes on, and the user is shown a warning.`,
-            atTheDoor,
-          ],
-        ]),
     ['A protected file that is changed by a shell command. The agent hook sees only the edit tools.', atTheDoor],
   ];
 }

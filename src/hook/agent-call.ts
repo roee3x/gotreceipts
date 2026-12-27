@@ -24,8 +24,8 @@ import { withoutMark } from '../read-text.ts';
  *
  *   An edit of a protected file is put to the user, with the reason. A protected file is part
  *   of the gate itself, so the person decides, not the agent. Some agents cannot ask their
- *   user. For them the edit goes on, and the user and the agent are each told what it is. The
- *   push hook and the merge command then ask for the approval such a change needs.
+ *   user. For them the edit is refused, and the agent is told to hand the change to the user:
+ *   a question that nobody was asked is not a yes.
  *
  *   Every other call passes.
  *
@@ -42,21 +42,16 @@ import { withoutMark } from '../read-text.ts';
  * noticed at the door, where the commit is compared with its target branch.
  */
 
-/** What is said in place of the question, when the agent cannot ask its user. The edit then goes on. */
-export interface Unasked {
-  /** What the user is shown. */
-  readonly toUser: string;
-  /** What the agent is told. */
-  readonly toAgent: string;
-}
-
 /** What is said about one call of an agent. */
 export type Ruling =
   | { readonly kind: 'pass' }
   /** The call is refused. The reason is for the agent. */
   | { readonly kind: 'deny'; readonly reason: string }
-  /** The user is asked first. The reason is for the user. */
-  | { readonly kind: 'ask'; readonly reason: string; readonly unasked: Unasked };
+  /**
+   * The user is asked first. `reason` is for the user. An agent that cannot ask its user
+   * refuses the call in place of the question, and `refusal` is what that agent is told.
+   */
+  | { readonly kind: 'ask'; readonly reason: string; readonly refusal: string };
 
 const PASS: Ruling = { kind: 'pass' };
 
@@ -171,10 +166,10 @@ function protectedPath(file: string, cwd: string): string | undefined {
 }
 
 /**
- * What is said about an edit of protected files: the question for the user, and what is said
- * in its place when the agent cannot ask. All three start and go on with the same words.
+ * What is said about an edit of protected files: the question for the user, and the refusal
+ * for an agent that cannot ask. Both start and go on with the same words.
  */
-function aboutProtected(paths: readonly string[]): Pick<Extract<Ruling, { kind: 'ask' }>, 'reason' | 'unasked'> {
+function aboutProtected(paths: readonly string[]): Pick<Extract<Ruling, { kind: 'ask' }>, 'reason' | 'refusal'> {
   const one = paths.length === 1;
   const what = one
     ? `GotReceipts: "${paths[0]}" is a protected file. It is part of this repository's merge gate.`
@@ -183,17 +178,20 @@ function aboutProtected(paths: readonly string[]): Pick<Extract<Ruling, { kind: 
   const why = `A change to ${them} changes what every later commit has to pass, and it needs the approval of the owner before it can be merged.`;
   return {
     reason: `${what} ${why} Allow this edit only if you want the gate itself changed.`,
-    unasked: {
-      toUser: `${what} This agent cannot ask you before it edits a file, so the edit goes on. ${why} Undo the edit if you did not want the gate itself changed.`,
-      toAgent: `${what} ${why} Tell the user that you are changing ${them}, and why. The approval is for the owner to give. Do not try to make one.`,
-    },
+    refusal: [
+      what,
+      why,
+      'This agent cannot ask the user before it edits a file, so the edit is refused.',
+      'Tell the user which change you wanted to make, and why. They make it themselves, or with a coding agent that asks them first.',
+      `Do not look for another way to change ${them}.`,
+    ].join(' '),
   };
 }
 
 /**
  * The edit of one file or of several at once: the user is asked when one of them is
- * protected, and every other edit passes. `cwd` is the folder the agent works in. A relative
- * path is counted from it.
+ * protected, and every other edit passes. An agent that cannot ask refuses in place of the
+ * question. `cwd` is the folder the agent works in. A relative path is counted from it.
  */
 export function ruleOnEdits(files: readonly string[], cwd: string): Ruling {
   const paths = [...new Set(files.map((file) => protectedPath(file, cwd)).filter((path) => path !== undefined))];

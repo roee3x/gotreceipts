@@ -108,7 +108,8 @@ test('install says when Antigravity runs the hook of a project, and doctor says 
     stops,
     /- Antigravity changing a protected file with its edit tools, without a question to the user first \(the policy file and 1 more that the policy lists\)\./,
   );
-  assert.doesNotMatch(doesNot, /It cannot ask the user first/);
+  assert.doesNotMatch(doesNot, /changing a protected file/);
+  assert.doesNotMatch(doctor.stdout, /cannot ask the user first/);
 });
 
 test('the hooks the project has in that file are kept, and uninstall takes out only what the tool wrote', (t) => {
@@ -280,11 +281,12 @@ test('two agents that read the skill from the same file get it once, and the rep
   assert.match(result.stdout, /^ {2}git pre-push hook {12}INSTALLED$/m);
   assert.match(result.stdout, /^ {2}Antigravity hook {13}INSTALLED$/m);
 
-  // The one that can ask is said to ask, and the one that cannot is said to warn.
+  // The one that can ask is said to ask, and the one that cannot is said to be refused.
   const [stops = '', doesNot = ''] = result.stdout.split('It does not stop:');
   assert.match(stops, /- Codex and Antigravity running a bare "gh pr merge"/);
   assert.match(stops, /- Antigravity changing a protected file with its edit tools, without a question to the user first/);
-  assert.match(doesNot, /- Codex changing a protected file with its edit tools\. It cannot ask the user first/);
+  assert.match(stops, /- Codex changing a protected file with its edit tools \(.+\)\.\n {4}It cannot ask the user first, so the edit is refused/);
+  assert.doesNotMatch(doesNot, /changing a protected file/);
 
   const removed = on(WITH_CODEX_TOO, repo, 'uninstall');
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);

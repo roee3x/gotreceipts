@@ -25,25 +25,23 @@ import { filesOfPatch } from './patch-files.ts';
  *
  * OpenCode cannot be made to ask its user from here. A plugin can stop a call or let it go on,
  * and the question OpenCode asks by itself is only asked where its own settings say "ask". So
- * an edit of a protected file is treated as with Codex: it goes on, and the answer is
- * {"decision": "warn", "toUser": ..., "toAgent": ...}. The plugin has OpenCode show the first
- * text to the user, and adds the second to what the agent is told the tool returned. The
- * approval such a change needs is asked for where it always is: by the push hook and the merge
- * command.
+ * an edit of a protected file is treated as with Codex: it is refused, in the same form as a
+ * command, and the agent is told to hand the change to the user. Why it is refused, and no
+ * longer let through with a warning, is said in codex.ts.
  *
  * For a call that passes it prints nothing, and the plugin lets the call go on.
  *
  * Tried on 2026-12-23 with the real program, opencode 1.18.2 and 1.19.6: the input in this
- * form for "bash", "write" and "edit", the refusal with its reason reaching the agent, and the
- * added words reaching the agent. The patch tool was not seen in a run: OpenCode gives it only
- * to some models. Its argument was read from the program.
+ * form for "bash", "write" and "edit", and the refusal with its reason reaching the agent. The
+ * patch tool was not seen in a run: OpenCode gives it only to some models. Its argument was
+ * read from the program.
  */
 
 /** Tells the plugin what was ruled. It always ends with the exit code for "the hook ran". */
 function answer(io: Io, ruling: Ruling): ExitCode {
   if (ruling.kind === 'deny') io.out(JSON.stringify({ decision: 'deny', reason: ruling.reason }));
-  // No refusal and no question: the edit goes on. The two texts stand in for the question.
-  if (ruling.kind === 'ask') io.out(JSON.stringify({ decision: 'warn', toUser: ruling.unasked.toUser, toAgent: ruling.unasked.toAgent }));
+  // The question OpenCode cannot be made to ask is answered with "no".
+  if (ruling.kind === 'ask') io.out(JSON.stringify({ decision: 'deny', reason: ruling.refusal }));
   return EXIT.PASS;
 }
 

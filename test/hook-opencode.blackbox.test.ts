@@ -47,12 +47,13 @@ function reasonOfClaudeCode(repo: string, command: string): string {
   return answer.hookSpecificOutput['permissionDecisionReason'] ?? '';
 }
 
-/** What the hook of Codex says about a change of the same files. Codex cannot ask its user either. */
-function wordsOfCodex(repo: string, files: readonly string[]): { toUser: string; toAgent: string } {
+/** What the hook of Codex tells its agent about a change of the same files. Codex cannot ask its user either. */
+function refusalOfCodex(repo: string, files: readonly string[]): string {
   const patch = ['*** Begin Patch', ...files.map((file) => `*** Update File: ${file}`), '*** End Patch'].join('\n');
   const input = JSON.stringify({ tool_name: 'apply_patch', tool_input: { command: patch }, cwd: repo });
-  const answer = JSON.parse(runCli(repo, ['hook', 'codex'], {}, input).stdout) as { systemMessage: string; hookSpecificOutput: Record<string, string> };
-  return { toUser: answer.systemMessage, toAgent: answer.hookSpecificOutput['additionalContext'] ?? '' };
+  const answer = JSON.parse(runCli(repo, ['hook', 'codex'], {}, input).stdout) as { hookSpecificOutput: Record<string, string> };
+  assert.equal(answer.hookSpecificOutput['permissionDecision'], 'deny');
+  return answer.hookSpecificOutput['permissionDecisionReason'] ?? '';
 }
 
 // --- shell commands ---
@@ -116,7 +117,7 @@ const POLICY = {
   protected: ['checks', 'ci/*.yml'],
 };
 
-test('OpenCode cannot be made to ask its user, so an edit of a protected file goes on with a warning for the user and words for the agent', (t) => {
+test('OpenCode cannot be made to ask its user, so an edit of a protected file is refused, in the words Codex is told', (t) => {
   const repo = tempRepo(t, { policy: POLICY });
 
   for (const input of [writing(join(repo, 'gotreceipts.json'), repo), editing(join(repo, 'gotreceipts.json'), repo)]) {
@@ -125,14 +126,14 @@ test('OpenCode cannot be made to ask its user, so an edit of a protected file go
     assert.equal(result.stderr, '');
 
     const answer = answerOf(result.stdout);
-    // Not a refusal, and not a question: the plugin lets the edit go on and passes the two texts on.
-    assert.deepEqual(Object.keys(answer), ['decision', 'toUser', 'toAgent']);
-    assert.equal(answer['decision'], 'warn');
+    // A refusal like any other: the plugin stops the call and gives the reason to the agent.
+    assert.deepEqual(Object.keys(answer), ['decision', 'reason']);
+    assert.equal(answer['decision'], 'deny');
     // The same words as for Codex, the other agent that cannot ask.
-    assert.deepEqual({ toUser: answer['toUser'], toAgent: answer['toAgent'] }, wordsOfCodex(repo, ['gotreceipts.json']));
-    assert.match(answer['toUser'] ?? '', /^GotReceipts: "gotreceipts\.json" is a protected file\./);
-    assert.match(answer['toUser'] ?? '', /This agent cannot ask you before it edits a file, so the edit goes on\./);
-    assert.match(answer['toAgent'] ?? '', /Tell the user that you are changing it, and why\. The approval is for the owner to give\. Do not try to make one\.$/);
+    assert.equal(answer['reason'], refusalOfCodex(repo, ['gotreceipts.json']));
+    assert.match(answer['reason'] ?? '', /^GotReceipts: "gotreceipts\.json" is a protected file\./);
+    assert.match(answer['reason'] ?? '', /This agent cannot ask the user before it edits a file, so the edit is refused\./);
+    assert.match(answer['reason'] ?? '', /They make it themselves, or with a coding agent that asks them first\. Do not look for another way to change it\.$/);
   }
 });
 
@@ -140,7 +141,7 @@ test('the file may be named in any way: a whole path, one counted from the folde
   const repo = tempRepo(t, { policy: POLICY });
   const elsewhere = tempFolder(t, 'elsewhere');
 
-  const warned: Array<[string, string]> = [
+  const refused: Array<[string, string]> = [
     [writing(join(repo, 'checks', 'new.js'), repo), 'checks/new.js'],
     [writing(join(repo, 'checks', 'new.js').replace(/\\/g, '/'), repo), 'checks/new.js'],
     [editing('gotreceipts.json', repo), 'gotreceipts.json'],
@@ -148,16 +149,16 @@ test('the file may be named in any way: a whole path, one counted from the folde
     [editing('../gotreceipts.json', join(repo, 'src')), 'gotreceipts.json'],
     [editing('./checks/../checks/pass.js', repo), 'checks/pass.js'],
   ];
-  for (const [input, path] of warned) {
+  for (const [input, path] of refused) {
     // The hook runs in another folder, so only the folder the plugin names can say where the file is.
     const answer = answerOf(hook(elsewhere, input).stdout);
-    assert.equal(answer['decision'], 'warn', input);
-    assert.ok(answer['toUser']?.startsWith(`GotReceipts: "${path}" is a protected file.`), `${input}\n${answer['toUser']}`);
+    assert.equal(answer['decision'], 'deny', input);
+    assert.ok(answer['reason']?.startsWith(`GotReceipts: "${path}" is a protected file.`), `${input}\n${answer['reason']}`);
   }
 
   // Without a folder in the input, the folder the hook runs in is all there is.
   for (const cwd of [undefined, '', 7]) {
-    assert.equal(answerOf(hook(repo, editing('gotreceipts.json', cwd)).stdout)['decision'], 'warn', String(cwd));
+    assert.equal(answerOf(hook(repo, editing('gotreceipts.json', cwd)).stdout)['decision'], 'deny', String(cwd));
     assert.equal(hook(elsewhere, editing('gotreceipts.json', cwd)).stdout, '', String(cwd));
   }
 });
@@ -169,9 +170,9 @@ test('a patch is read for the files it names, and never as a command', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, '');
   const answer = answerOf(result.stdout);
-  assert.equal(answer['decision'], 'warn');
-  assert.match(answer['toUser'] ?? '', /^GotReceipts: "gotreceipts\.json" and "checks\/pass\.js" are protected files\./);
-  assert.deepEqual({ toUser: answer['toUser'], toAgent: answer['toAgent'] }, wordsOfCodex(repo, ['gotreceipts.json', 'checks/pass.js']));
+  assert.equal(answer['decision'], 'deny');
+  assert.match(answer['reason'] ?? '', /^GotReceipts: "gotreceipts\.json" and "checks\/pass\.js" are protected files\./);
+  assert.equal(answer['reason'], refusalOfCodex(repo, ['gotreceipts.json', 'checks/pass.js']));
 
   // A patch of other files gets no answer.
   assert.equal(hook(repo, patching(['src/app.js', 'README.md'], repo)).stdout, '');
@@ -206,7 +207,7 @@ test('an edit of any other file gets no answer at all, and neither does one outs
   }
 });
 
-test('a repository with no committed policy protects nothing yet, so its first policy is written without a warning', (t) => {
+test('a repository with no committed policy protects nothing yet, so its first policy is written like any other file', (t) => {
   const repo = tempRepo(t);
   const result = hook(repo, writing(join(repo, 'gotreceipts.json'), repo));
   assert.equal(result.stdout, '');
