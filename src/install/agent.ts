@@ -26,7 +26,7 @@ export interface Agent {
   readonly skillFile: string;
   /**
    * True when the agent can ask its user before it edits a protected file. An agent that
-   * cannot ask edits the file, and its user is shown a warning. The report tells the two apart.
+   * cannot ask is refused the edit. The report tells the two apart.
    */
   readonly asksBeforeAnEdit: boolean;
   /** What a person has to do before the agent calls a hook that was just written. Left out when nothing. */

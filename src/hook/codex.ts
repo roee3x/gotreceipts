@@ -18,19 +18,25 @@ import { filesOfPatch } from './patch-files.ts';
  *
  *   It cannot ask its user. Its page says about the answer "ask": "parsed but not supported
  *   yet. Codex marks the hook run as failed, reports the error, and continues the tool call."
- *   So an edit of a protected file is not answered with "ask", and it is not refused either:
- *   an agent that could never touch a protected file would have its hook switched off. The
- *   edit goes on. The user is shown a warning ("systemMessage"), and the agent is told what
- *   it is changing ("additionalContext"). Both are named on the page as supported here. The
- *   approval such a change needs is asked for where it always is: by the push hook and the
- *   merge command.
+ *   So an edit of a protected file is refused, like a command that goes around the gate, and
+ *   the agent is told to hand the change to the user. The user makes it themselves, or with
+ *   an agent that can ask.
+ *
+ *   At first the edit went on here, with a warning for the user. A trial with the real
+ *   program showed what that is worth: the warning was on the screen, and the file was
+ *   changed. A person who protects a file means that nobody changes it without them.
  *
  *   It runs a hook of a project only after the user reviewed that hook in Codex. The tool
  *   cannot see whether that happened. "install" and "doctor" say so.
  *
  * Built from the Codex hooks page (learn.chatgpt.com/docs/hooks) and from the schema and the
  * patch reader in its source (github.com/openai/codex, codex-rs/hooks and
- * codex-rs/apply-patch), all read on 2026-12-23. It was not tried with a real Codex.
+ * codex-rs/apply-patch), all read on 2026-12-23. The page was read again on 2026-12-27: "ask"
+ * is still not supported.
+ *
+ * Tried on 2026-12-27 with the real program, Codex 0.180.0: four commands that go around the
+ * gate were refused, each with its reason reaching the agent, and a patch of the policy file
+ * was told from every other patch. The refusal of such a patch was not seen with the program.
  *
  * For a call that passes it prints nothing, and the call goes on as it would have.
  */
@@ -41,15 +47,8 @@ const PATCH_TOOL = 'apply_patch';
 /** Tells Codex what was ruled. It always ends with the exit code for "the hook ran". */
 function answer(io: Io, ruling: Ruling): ExitCode {
   if (ruling.kind === 'deny') io.out(decision('deny', ruling.reason));
-  if (ruling.kind === 'ask') {
-    // No decision: the edit goes on. The two texts stand in for the question Codex cannot ask.
-    io.out(
-      JSON.stringify({
-        systemMessage: ruling.unasked.toUser,
-        hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ruling.unasked.toAgent },
-      }),
-    );
-  }
+  // The question Codex cannot ask is answered with "no".
+  if (ruling.kind === 'ask') io.out(decision('deny', ruling.refusal));
   return EXIT.PASS;
 }
 

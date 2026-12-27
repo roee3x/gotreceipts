@@ -1,6 +1,6 @@
 // Tests for the plugin "install" writes for OpenCode, driven the way OpenCode drives it: the
 // file is loaded, its "server" is called with the folder of the project and a client, and the
-// two hooks it gives back are called around a tool call. The real program (opencode 1.18.2 and
+// hook it gives back is called before a tool call. The real program (opencode 1.18.2 and
 // 1.19.6) was seen doing exactly this on 2026-12-23. OpenCode itself is not started here.
 
 import assert from 'node:assert/strict';
@@ -29,10 +29,6 @@ interface Toast {
 
 interface Hooks {
   readonly 'tool.execute.before': (input: { tool: string; sessionID: string; callID: string }, output: { args: unknown }) => Promise<void>;
-  readonly 'tool.execute.after': (
-    input: { tool: string; sessionID: string; callID: string; args: unknown },
-    output: { title: string; output: string; metadata: unknown },
-  ) => Promise<void>;
 }
 
 interface Loaded {
@@ -70,15 +66,13 @@ async function load(t: TestContext, repo: string, change: (text: string) => stri
 
 let calls = 0;
 /** One tool call, as OpenCode describes it to a plugin before it runs. */
-function before(hooks: Hooks, tool: string, args: unknown, callID = `call_${++calls}`): Promise<void> {
-  return hooks['tool.execute.before']({ tool, sessionID: 'ses_1', callID }, { args });
+function before(hooks: Hooks, tool: string, args: unknown): Promise<void> {
+  return hooks['tool.execute.before']({ tool, sessionID: 'ses_1', callID: `call_${++calls}` }, { args });
 }
 
-/** What the agent is told the tool returned, after the plugin saw it. */
-async function after(hooks: Hooks, tool: string, callID: string): Promise<string> {
-  const output = { title: 'a tool', output: 'Wrote file successfully.', metadata: {} };
-  await hooks['tool.execute.after']({ tool, sessionID: 'ses_1', callID, args: {} }, output);
-  return output.output;
+/** True for the error the plugin stops a call with: its text is the reason, word for word. */
+function withReason(reason: string | undefined): (error: unknown) => boolean {
+  return (error) => reason !== undefined && error instanceof Error && error.message === reason;
 }
 
 /** What the hook of the tool itself says for the same call. The plugin passes it on and adds nothing. */
@@ -96,7 +90,8 @@ test('the plugin has the form OpenCode loads, and exports nothing else', async (
   const plugin = exported['default'] as Record<string, unknown>;
   assert.deepEqual(Object.keys(plugin), ['id', 'server']);
   assert.equal(plugin['id'], 'gotreceipts');
-  assert.deepEqual(Object.keys(hooks), ['tool.execute.before', 'tool.execute.after']);
+  // It is called before a tool runs, and at no other time: it changes nothing a tool returns.
+  assert.deepEqual(Object.keys(hooks), ['tool.execute.before']);
 });
 
 test('a shell command that goes around the gate is refused, with the reason of the tool as the error OpenCode shows the agent', async (t) => {
@@ -106,7 +101,7 @@ test('a shell command that goes around the gate is refused, with the reason of t
   for (const command of ['gh pr merge 12', 'git push --no-verify origin main', 'bash -lc "gh pr merge 12"']) {
     const reason = hookSays(repo, 'bash', { command })['reason'];
     assert.match(reason ?? '', /^gotreceipts: .+ is not allowed/, command);
-    await assert.rejects(before(hooks, 'bash', { command }), (error: unknown) => error instanceof Error && error.message === reason, command);
+    await assert.rejects(before(hooks, 'bash', { command }), withReason(reason), command);
   }
   // A refusal is for the agent. Nothing is shown to the user.
   assert.deepEqual(toasts, []);
@@ -118,50 +113,42 @@ test('every other call goes on, and nothing is said to anyone', async (t) => {
 
   await before(hooks, 'bash', { command: 'npm test' });
   await before(hooks, 'bash', { command: 'gotreceipts merge 12' });
-  await before(hooks, 'write', { filePath: join(repo, 'src', 'app.js'), content: 'hello' }, 'call_plain');
+  await before(hooks, 'write', { filePath: join(repo, 'src', 'app.js'), content: 'hello' });
   await before(hooks, 'edit', { filePath: join(repo, 'README.md'), oldString: 'a', newString: 'b' });
   await before(hooks, 'apply_patch', { patchText: '*** Begin Patch\n*** Update File: README.md\n@@\n+gh pr merge 12\n*** End Patch' });
 
   assert.deepEqual(toasts, []);
-  assert.equal(await after(hooks, 'write', 'call_plain'), 'Wrote file successfully.');
 });
 
-test('an edit of a protected file goes on: the user is shown the warning, and the agent is told with what the tool returns', async (t) => {
+test('an edit of a protected file is refused, with whichever tool: OpenCode cannot be made to ask, and the agent is told whose change it is', async (t) => {
   const repo = repoWithThePlugin(t);
   const { hooks, toasts } = await load(t, repo);
   const file = join(repo, 'gotreceipts.json');
   const said = hookSays(repo, 'write', { filePath: file });
-  assert.equal(said['decision'], 'warn');
+  assert.equal(said['decision'], 'deny');
+  assert.match(said['reason'] ?? '', /^GotReceipts: "gotreceipts\.json" is a protected file\./);
+  assert.match(said['reason'] ?? '', /This agent cannot ask the user before it edits a file, so the edit is refused\./);
 
-  await before(hooks, 'write', { filePath: file, content: '{}' }, 'call_write');
-  await before(hooks, 'edit', { filePath: file, oldString: 'a', newString: 'b' }, 'call_edit');
-  // Long enough to be read: it is four sentences.
-  assert.deepEqual(toasts, [
-    { message: said['toUser'], variant: 'warning', duration: 15000 },
-    { message: said['toUser'], variant: 'warning', duration: 15000 },
-  ]);
+  await assert.rejects(before(hooks, 'write', { filePath: file, content: '{}' }), withReason(said['reason']));
+  await assert.rejects(before(hooks, 'edit', { filePath: file, oldString: 'a', newString: 'b' }), withReason(said['reason']));
 
-  // The words for the agent come after what the tool returned, once, and only for that call.
-  assert.equal(await after(hooks, 'bash', 'call_of_another_tool'), 'Wrote file successfully.');
-  assert.equal(await after(hooks, 'write', 'call_write'), `Wrote file successfully.\n\n${said['toAgent']}`);
-  assert.equal(await after(hooks, 'write', 'call_write'), 'Wrote file successfully.');
-  assert.equal(await after(hooks, 'edit', 'call_edit'), `Wrote file successfully.\n\n${said['toAgent']}`);
-
-  // A patch names its files in its text.
+  // A patch names its files in its text. One protected file among them is enough.
   const patch = { patchText: '*** Begin Patch\n*** Update File: src/app.js\n*** Update File: ci/build.yml\n*** End Patch' };
-  await before(hooks, 'apply_patch', patch, 'call_patch');
-  assert.equal(toasts.length, 3);
-  assert.match(toasts[2]?.message ?? '', /^GotReceipts: "ci\/build\.yml" is a protected file\./);
+  await assert.rejects(before(hooks, 'apply_patch', patch), /^Error: GotReceipts: "ci\/build\.yml" is a protected file\./);
+
+  // A refusal is for the agent. Nothing is shown to the user.
+  assert.deepEqual(toasts, []);
 });
 
 test('a path that is not whole is counted from the folder of the project, not from the folder OpenCode runs in', async (t) => {
   const repo = repoWithThePlugin(t);
-  const { hooks, toasts } = await load(t, repo);
+  const { hooks } = await load(t, repo);
 
   // These tests run in the repository of the tool itself, where no file of this name is protected.
-  await before(hooks, 'edit', { filePath: 'ci/build.yml', oldString: 'a', newString: 'b' });
-  assert.equal(toasts.length, 1);
-  assert.match(toasts[0]?.message ?? '', /^GotReceipts: "ci\/build\.yml" is a protected file\./);
+  await assert.rejects(
+    before(hooks, 'edit', { filePath: 'ci/build.yml', oldString: 'a', newString: 'b' }),
+    /^Error: GotReceipts: "ci\/build\.yml" is a protected file\./,
+  );
 });
 
 test('a tool that changes nothing is not handed to the hook at all', async (t) => {
@@ -192,9 +179,12 @@ test('when the tool is no longer where the plugin says, the call goes on and the
   const { hooks, toasts } = await load(t, repo, (text) => text.replace(/^const CLI = ".*";$/m, 'const CLI = "/somewhere/else/dist/cli.js";'));
 
   // Even a merge: the plugin is early feedback, and "gotreceipts merge" and the push hook are the lock.
-  await before(hooks, 'bash', { command: 'gh pr merge 12' }, 'call_unchecked');
+  await before(hooks, 'bash', { command: 'gh pr merge 12' });
   assert.deepEqual(toasts, [{ message: COULD_NOT_RUN, variant: 'warning', duration: 15000 }]);
-  assert.equal(await after(hooks, 'bash', 'call_unchecked'), 'Wrote file successfully.');
+
+  // And an edit of a protected file, for the same reason.
+  await before(hooks, 'write', { filePath: join(repo, 'gotreceipts.json'), content: '{}' });
+  assert.equal(toasts.length, 2);
 });
 
 test('when the Node the plugin names is gone, it uses the one that is found by name', async (t) => {
@@ -206,10 +196,10 @@ test('when the Node the plugin names is gone, it uses the one that is found by n
   assert.deepEqual(toasts, []);
 });
 
-test('a warning that cannot be shown never stops the call, and the agent is still told', async (t) => {
+test('a warning that cannot be shown never stops a call, and never gets in the way of a refusal', async (t) => {
   const repo = repoWithThePlugin(t);
   const file = join(repo, 'gotreceipts.json');
-  const toAgent = hookSays(repo, 'write', { filePath: file })['toAgent'];
+  const toolGone = (text: string): string => text.replace(/^const CLI = ".*";$/m, 'const CLI = "/somewhere/else/dist/cli.js";');
 
   const clients: Array<[string, unknown]> = [
     ['a client with nothing to show a warning with', {}],
@@ -220,11 +210,16 @@ test('a warning that cannot be shown never stops the call, and the agent is stil
   ];
   for (const [what, client] of clients) {
     // "none at all" is a plugin input with no client in it.
-    const plugin = (await load(t, repo)).exported['default'] as { server: (input: unknown) => Promise<Hooks> };
-    const hooks = await plugin.server(client === undefined ? { directory: repo } : { directory: repo, client });
+    const input = client === undefined ? { directory: repo } : { directory: repo, client };
 
-    await before(hooks, 'write', { filePath: file, content: '{}' }, 'call_write');
-    assert.equal(await after(hooks, 'write', 'call_write'), `Wrote file successfully.\n\n${toAgent}`, what);
+    // The only warning left is "the hook could not run". The call it is about goes on.
+    const unchecked = (await load(t, repo, toolGone)).exported['default'] as { server: (input: unknown) => Promise<Hooks> };
+    await before(await unchecked.server(input), 'bash', { command: 'npm test' });
+
+    // With the tool in its place, what is refused is refused, whatever the client is.
+    const plugin = (await load(t, repo)).exported['default'] as { server: (input: unknown) => Promise<Hooks> };
+    const hooks = await plugin.server(input);
+    await assert.rejects(before(hooks, 'write', { filePath: file, content: '{}' }), /^Error: GotReceipts: "gotreceipts\.json" is a protected file\./, what);
     await assert.rejects(before(hooks, 'bash', { command: 'gh pr merge 12' }), /Run "gotreceipts merge <pull request number>" instead/, what);
   }
 });

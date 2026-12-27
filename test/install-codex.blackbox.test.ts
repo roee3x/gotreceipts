@@ -94,7 +94,7 @@ test('install says what Codex wants before it runs the hook, and doctor says wha
   assert.equal(lastLine(doctor.stdout), CODEX_IN_PLACE);
 });
 
-test('the report does not say that Codex asks before it edits a protected file: it says that Codex cannot', (t) => {
+test('the report does not say that Codex asks before it edits a protected file: it says that Codex cannot, and is refused', (t) => {
   const repo = tempRepo(t, { policy: { ...POLICY, protected: ['ci'] } });
   assert.equal(on(WITH_CODEX, repo, 'install').status, 0);
 
@@ -103,9 +103,12 @@ test('the report does not say that Codex asks before it edits a protected file: 
   assert.match(stops, /- Codex running a bare "gh pr merge", or the same merge through "gh api"\.\n {4}It is told to use "gotreceipts merge"/);
   assert.doesNotMatch(stops, /without a question to the user first/);
   assert.match(
-    doesNot,
-    /- Codex changing a protected file with its edit tools\. It cannot ask the user first, so the edit goes on, and the user is shown a warning\.\n {4}Such a change is named in the output of the gate, the push hook and the merge command\./,
+    stops,
+    /- Codex changing a protected file with its edit tools \(the policy file and 1 more that the policy lists\)\.\n {4}It cannot ask the user first, so the edit is refused, and it is told to hand the change to the user\./,
   );
+  // It is among the things this clone stops, so it is not among the others.
+  assert.doesNotMatch(doesNot, /Codex changing a protected file/);
+  assert.doesNotMatch(report, /the edit goes on/);
 });
 
 test('hooks the project already has in that file are kept, and uninstall takes out only what the tool wrote', (t) => {
@@ -204,9 +207,10 @@ test('with two agents on the machine, each gets its own hook and its own skill, 
   assert.match(stops, /- Claude Code and Codex running a bare "gh pr merge", or the same merge through "gh api"\.\n {4}Each is told to use "gotreceipts merge"/);
   assert.match(stops, /- Claude Code and Codex running "git push --no-verify"/);
   assert.match(stops, /- Claude Code and Codex running "gotreceipts approve", "gotreceipts signer" or "gotreceipts uninstall"\.\n {4}They are for a person to run, and each is told to hand them over\./);
-  // Only the one that can ask is said to ask.
+  // Only the one that can ask is said to ask. The one that cannot is said to be refused.
   assert.match(stops, /- Claude Code changing a protected file with its edit tools, without a question to the user first \(the policy file and 1 more that the policy lists\)\./);
-  assert.match(doesNot, /- Codex changing a protected file with its edit tools\. It cannot ask the user first/);
+  assert.match(stops, /- Codex changing a protected file with its edit tools \(the policy file and 1 more that the policy lists\)\.\n {4}It cannot ask the user first, so the edit is refused/);
+  assert.doesNotMatch(doesNot, /Codex changing a protected file/);
   assert.match(doesNot, /- Another coding agent than Claude Code and Codex, and each of these when its hook cannot run\./);
 });
 
