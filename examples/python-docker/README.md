@@ -33,9 +33,9 @@ gotreceipts gate
 
 ## What the Dockerfile shows
 
-- **An exact version of the base image.** The image of a commit should be the same image tomorrow.
+- **An exact version of the base image.** So that Python is the same tomorrow. The publisher can still publish that name again with other content. To rule that out, add the digest: `python:3.14.5-slim@sha256:…`.
 - **The tools are a layer of their own, in front of the code.** Docker builds that layer again only when `requirements-dev.txt` changes.
 - **No check is a step of the build.** The check `audit` asks the internet for known security problems. As a `RUN` step it would run once, and Docker would then keep its result for every later build. As a check of the policy it runs every time.
-- `pip` is upgraded first, because `audit` looks at every package in the image, and `pip` is one of them.
+- `pip` is upgraded first, because `audit` looks at every package in the image, and `pip` is one of them. That line moves on purpose: it installs the pip that is newest on the day of the build, so two builds of one commit can hold two versions of pip.
 
 CI does the same with `scripts/try-examples.ts` on every push, on Linux. On GitHub's Windows machines it is left out by name: they cannot run Linux containers.

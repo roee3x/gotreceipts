@@ -91,11 +91,11 @@ export function pushLine(commit: string, branch: string, remoteCommit = NO_COMMI
 }
 
 /** Calls the push hook the way git does: the name and the address of the remote as its words, the lines on its input. */
-export function pushHook(repo: string, input: string): RunResult {
-  return runCli(repo, ['hook', 'pre-push', 'origin', 'https://example.com/repo.git'], {}, input);
+export function pushHook(repo: string, input: string, extraEnv: Record<string, string> = {}): RunResult {
+  return runCli(repo, ['hook', 'pre-push', 'origin', 'https://example.com/repo.git'], extraEnv, input);
 }
 
 /** What the push hook answers to "push this commit to that branch, which is at `remoteCommit` on the other side". */
-export function tryPush(repo: string, commit: string, branch: string, remoteCommit = NO_COMMIT): RunResult {
-  return pushHook(repo, pushLine(commit, branch, remoteCommit));
+export function tryPush(repo: string, commit: string, branch: string, remoteCommit = NO_COMMIT, extraEnv: Record<string, string> = {}): RunResult {
+  return pushHook(repo, pushLine(commit, branch, remoteCommit), extraEnv);
 }

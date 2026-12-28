@@ -18,7 +18,7 @@ A record belongs to one commit. Every new commit needs its own gate run. That in
 
 ## Reading the answers
 
-A command that judges something ends with a `VERDICT:` line: `gate`, `verify`, `merge`, `audit`, `doctor`, and the check that runs before a push. `send`, `fetch` and `policy` judge nothing, so they end with a plain sentence. A command that could not run says `CANNOT RUN`, or names the option it did not understand.
+A command that judges something ends with a `VERDICT:` line: `gate`, `verify`, `merge`, `audit`, `doctor`, and the check that runs before a push. `send`, `fetch` and `policy` judge nothing, so they end with a plain sentence. A command that could not run says `CANNOT RUN`, or names the option it did not understand. The check before a push says `CANNOT CHECK`. Exit code 2 always means the same.
 
 Every command ends with one of three exit codes.
 

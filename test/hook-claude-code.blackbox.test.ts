@@ -80,11 +80,52 @@ test('a command with a word that every object answers to is let through like any
 
 test('input it cannot read is let through, with a note: this hook is early feedback, not the checkpoint', (t) => {
   const repo = tempRepo(t);
-  for (const input of ['', 'not json', '{}', '[]', JSON.stringify({ tool_name: 'Read', tool_input: { pattern: '*.ts' } })]) {
+  const unreadable = [
+    '',
+    'not json',
+    '{}',
+    '[]',
+    'null',
+    '42',
+    JSON.stringify({ tool_name: 'Read', tool_input: { pattern: '*.ts' } }),
+    // The command is where a command belongs, and it is not a text. The file is named, and its name is empty.
+    JSON.stringify({ tool_name: 'Bash', tool_input: 'gh pr merge 12' }),
+    JSON.stringify({ tool_name: 'Bash', tool_input: { command: 7 } }),
+    JSON.stringify({ tool_name: 'Bash', tool_input: { command: ['gh', 'pr', 'merge', '12'] } }),
+    JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: '' } }),
+  ];
+  for (const input of unreadable) {
     const result = hook(repo, input);
     assert.equal(result.status, 0, input);
     assert.equal(result.stdout, '', input);
     assert.match(result.stderr, /the input holds no shell command and no file, so nothing was checked/, input);
+  }
+});
+
+test('input that starts with the invisible mark is read like any other', (t) => {
+  const repo = tempRepo(t);
+  // A program that hands the input on can put that mark in front of it. JSON does not allow
+  // it, so without it taken off the hook "cannot read" the input and lets the command through.
+  const result = hook(repo, `\uFEFF${call('gh pr merge 12')}`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.equal(decision(result.stdout)['permissionDecision'], 'deny');
+});
+
+test('the ways to switch the check before a push off are denied too, each with its own advice', (t) => {
+  const repo = tempRepo(t);
+  const cases: Array<[string, RegExp]> = [
+    ['git push --no-veri origin main', /"git push --no-verify" skips the check that runs before a push/],
+    ['git -c core.hooksPath=empty push origin main', /a push with "core\.hooksPath" among its options runs other hooks than the installed ones/],
+    ['gotreceipts uninstall', /"gotreceipts uninstall" removes the check that runs before a push/],
+    ['gotreceipts signer owner', /"gotreceipts signer" lists the key whose signature counts/],
+  ];
+  for (const [command, expected] of cases) {
+    const result = hook(repo, call(command));
+    assert.equal(result.status, 0, `${command}: ${result.stderr}`);
+    const answer = decision(result.stdout);
+    assert.equal(answer['permissionDecision'], 'deny', command);
+    assert.match(answer['permissionDecisionReason'] ?? '', expected, command);
   }
 });
 
@@ -158,6 +199,18 @@ test('a path is read the way the agent wrote it: relative, from a folder below, 
     edit(tmpdir(), join(repo, 'gotreceipts.json')),
   ]) {
     assert.equal(decision(hook(repo, input).stdout)['permissionDecision'], 'ask', input);
+  }
+});
+
+test('a call that names no folder, or an empty one, is counted from the folder the hook runs in', (t) => {
+  const repo = tempRepo(t, { policy: POLICY });
+  for (const call of [
+    { tool_name: 'Edit', tool_input: { file_path: 'gotreceipts.json' } },
+    { tool_name: 'Edit', cwd: '', tool_input: { file_path: 'gotreceipts.json' } },
+    { tool_name: 'Edit', cwd: 7, tool_input: { file_path: 'gotreceipts.json' } },
+  ]) {
+    const result = hook(repo, JSON.stringify(call));
+    assert.equal(decision(result.stdout)['permissionDecision'], 'ask', JSON.stringify(call));
   }
 });
 

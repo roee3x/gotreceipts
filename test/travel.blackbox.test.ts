@@ -103,6 +103,8 @@ test('a record made in one clone opens the door in another, after "send" and "fe
   const before = runCli(s.second, ['verify', commit, '--for', 'develop']);
   assert.equal(before.status, 1, before.stdout + before.stderr);
   assert.match(before.stdout, /VERDICT: REFUSED \(there is no record for this commit\)/);
+  // This policy does not say that records travel, so the refusal does not send the reader to the remote.
+  assert.equal(lastLine(before.stdout), 'To make a record: gotreceipts gate --for develop');
 
   const sent = runCli(s.first, ['send']);
   assert.equal(sent.status, 0, sent.stdout + sent.stderr);
@@ -125,6 +127,38 @@ test('a record made in one clone opens the door in another, after "send" and "fe
   const after = runCli(s.second, ['verify', commit, '--for', 'develop']);
   assert.equal(after.status, 0, after.stdout + after.stderr);
   assert.match(after.stdout, /G0 record, passed 0\.0 hours ago, under the current policy/);
+});
+
+test('with "travel", a refusal for a missing record also names "fetch", and what that line says opens the door', (t) => {
+  const s = scene(t, { travel: true });
+  const commit = gatedAndPushed(s.first);
+  const short = commit.slice(0, 7);
+  assert.equal(runCli(s.first, ['send']).status, 0);
+  assert.equal(gitIn(s.second, 'fetch', '--quiet', 'origin').status, 0);
+
+  // The other clone has the commit and no record of it. The record is on the remote.
+  const refused = runCli(s.second, ['verify', commit, '--for', 'develop']);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.deepEqual(refused.stdout.trimEnd().split('\n').slice(-2), [
+    'To make a record: gotreceipts gate --for develop',
+    `Made on another machine? gotreceipts fetch ${short}`,
+  ]);
+
+  // The push hook says it too, under its own advice.
+  installPushHook(s.second);
+  const pushed = gitIn(s.second, 'push', 'origin', `${commit}:develop`);
+  assert.notEqual(pushed.status, 0, pushed.stdout + pushed.stderr);
+  const said = pushed.stdout + pushed.stderr;
+  assert.ok(
+    said.includes(`To make a record:\n  gotreceipts gate --for develop   (with commit ${short} checked out)\nMade on another machine? gotreceipts fetch ${short}\n`),
+    said,
+  );
+
+  // The line as it is printed, and nothing else: then the same push goes through.
+  assert.equal(runCli(s.second, ['fetch', short]).status, 0);
+  const again = gitIn(s.second, 'push', 'origin', `${commit}:develop`);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(gitIn(s.remote, 'rev-parse', 'refs/heads/develop').stdout.trim(), commit);
 });
 
 test('a normal clone and a normal fetch do not download them, and they are no branch and no tag', (t) => {
@@ -421,7 +455,7 @@ test('"policy" and "doctor" say whether records and approvals travel', (t) => {
   const travels = scene(t, { travel: true });
   assert.match(
     runCli(travels.first, ['policy']).stdout,
-    /\nRecords and approvals travel: a push, "approve" and "merge" send them to the remote, and "merge" asks the remote for them\.\n/,
+    /\nRecords and approvals travel: a push, "approve" and "merge" send them to the remote, and "merge" asks the remote for them\. On a public repository they are public\.\n/,
   );
   assert.match(
     runCli(travels.first, ['doctor']).stdout,

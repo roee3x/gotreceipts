@@ -34,6 +34,10 @@ interface State {
   refuseMerge?: string;
   /** When set, the target branch jumps to this commit just before the merge, as if someone else got in first. */
   moveBaseTo?: string;
+  /** When true, the merge is carried out, and the pull request is still shown as open afterwards, as GitHub does for a moment. */
+  staysOpenAfterMerge?: boolean;
+  /** When set, the merge commit that is named afterwards is this one: a commit the remote does not hold. */
+  nameAsMergeCommit?: string;
   /** The runs of the checks GitHub knows for the head commit of the pull request. */
   runs?: CheckRun[];
   /** When set, "run list" fails with this message. */
@@ -112,8 +116,10 @@ if (args[0] === 'pr' && args[1] === 'merge') {
   const commit = gitInRemote('commit-tree', tree, '-p', base, '-p', head, '-m', subject);
   gitInRemote('update-ref', baseRef, commit);
 
-  state.pr.state = 'MERGED';
-  state.pr.mergeCommit = { oid: commit };
+  if (state.staysOpenAfterMerge !== true) {
+    state.pr.state = 'MERGED';
+    state.pr.mergeCommit = { oid: state.nameAsMergeCommit ?? commit };
+  }
   writeFileSync(statePath, JSON.stringify(state, null, 2));
   console.log(`Merged pull request #${state.pr.number}`);
   process.exit(0);

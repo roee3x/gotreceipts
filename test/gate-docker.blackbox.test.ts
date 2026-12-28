@@ -149,6 +149,27 @@ test('the image is built from the files of the commit, not from the folder', (t)
   assert.ok(!files.some((file) => file.startsWith('.git/')), 'the .git folder got into the image');
 });
 
+test('a .gitattributes file can keep a file of the commit out of the image, and so it is a protected file', (t) => {
+  const s = scene(t, [PASS], { failRemove: true });
+  // Git reads such a file in every folder, and leaves what it marks out of the archive it makes.
+  writeIn(s.repo, '.gitattributes', 'data.txt export-ignore\n');
+  writeIn(s.repo, 'checks/.gitattributes', 'fail.js export-ignore\n');
+  assert.equal(gitIn(s.repo, 'add', '--all').status, 0);
+  assert.equal(gitIn(s.repo, 'commit', '--quiet', '-m', 'test: two files are marked as not for export').status, 0);
+
+  const result = s.gate();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const files = s.filesOfTheImage();
+  assert.ok(files.includes('Dockerfile') && files.includes('checks/pass.js'), files.join(', '));
+  assert.ok(!files.includes('data.txt') && !files.includes('checks/fail.js'), `git no longer leaves them out: ${files.join(', ')}`);
+
+  // So a commit that changes one needs the signature of an owner, like one that changes the Dockerfile.
+  const shown = runCli(s.repo, ['policy']);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.match(shown.stdout, /^ {2}\.gitattributes {3}\(always: it can keep files of the commit out of the image\)$/m);
+  assert.match(shown.stdout, /^ {2}\*\/\.gitattributes {3}\(always: it can keep files of the commit out of the image\)$/m);
+});
+
 test('the build is handed an archive directly: its last argument is "-", and no shell stands between', (t) => {
   const s = scene(t, [PASS]);
   s.gate();
@@ -281,7 +302,9 @@ test('the container is started from the image by its id, and the command line re
   const [run] = s.calls('run');
   const id = /Image: (sha256:[0-9a-f]{64})/.exec(result.stdout)?.[1];
   assert.ok(id !== undefined, result.stdout);
-  assert.deepEqual(run?.slice(-4), [id, 'sh', '-c', commandLine]);
+  // The whole call, word for word. A word more would be a folder of the machine in the container,
+  // or its network, or a container that stays: each of them breaks what the README promises.
+  assert.deepEqual(run, ['run', '--rm', '--name', after(run, '--name'), id, 'sh', '-c', commandLine]);
 });
 
 test('a failing check in the image: its exit code is shown, and the checks after it are skipped', (t) => {

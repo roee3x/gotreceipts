@@ -4,13 +4,10 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const cliPath = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+import { cliPath, gitIn, tempFolder, writeIn as write, type RunResult } from './helpers/temp-repo.ts';
 
 interface Sandbox {
   /** A git repository. */
@@ -21,29 +18,21 @@ interface Sandbox {
 
 /** Makes a temporary git repository and removes it when the test ends. */
 function sandbox(t: TestContext): Sandbox {
-  const base = mkdtempSync(join(tmpdir(), 'gotreceipts-words-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const base = tempFolder(t, 'words');
   const repo = join(base, 'repo');
   const outside = join(base, 'outside');
   mkdirSync(repo);
   mkdirSync(outside);
-  const init = spawnSync('git', ['init', '--quiet'], { cwd: repo, encoding: 'utf8' });
+  const init = gitIn(repo, 'init', '--quiet');
   assert.equal(init.status, 0, init.stderr);
   return { repo, outside };
 }
 
-function write(folder: string, relativePath: string, content: string): string {
-  const fullPath = join(folder, relativePath);
-  mkdirSync(dirname(fullPath), { recursive: true });
-  writeFileSync(fullPath, content);
-  return fullPath;
-}
-
-function run(
-  cwd: string,
-  args: string[],
-  extraEnv: Record<string, string> = {},
-): { status: number | null; stdout: string; stderr: string } {
+/**
+ * Runs "gotreceipts words". It is not the shared helper, for one reason: the word list of the
+ * person who runs the tests is taken out of the environment, unless the test names one itself.
+ */
+function run(cwd: string, args: string[], extraEnv: Record<string, string> = {}): RunResult {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
   if (!('GOTRECEIPTS_PRIVATE_WORDS' in extraEnv)) delete env['GOTRECEIPTS_PRIVATE_WORDS'];
   const result = spawnSync(process.execPath, [cliPath, 'words', ...args], { cwd, encoding: 'utf8', env });

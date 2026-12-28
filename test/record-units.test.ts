@@ -70,6 +70,9 @@ test('a missing or malformed field makes the whole record invalid', () => {
     ['reason', (raw) => delete raw['reason']],
     ['startedAt', (raw) => (raw['startedAt'] = 'yesterday')],
     ['finishedAt', (raw) => (raw['finishedAt'] = '2026-01-31 12:00')],
+    // Written the right way, and no time that exists: a 13th month, an hour 25. Each is named by its own field.
+    ['startedAt', (raw) => (raw['startedAt'] = '2026-13-01T12:00:00.000Z')],
+    ['finishedAt', (raw) => (raw['finishedAt'] = '2026-01-31T25:00:00.000Z')],
     ['checks', (raw) => (raw['checks'] = 'none')],
     ['checks', (raw) => (raw['checks'][0].status = 'ok')],
     ['checks', (raw) => delete raw['checks'][0].exitCode],
