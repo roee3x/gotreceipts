@@ -36,7 +36,10 @@ import { filesOfPatch } from './patch-files.ts';
  *
  * Tried on 2026-12-27 with the real program, Codex 0.180.0: four commands that go around the
  * gate were refused, each with its reason reaching the agent, and a patch of the policy file
- * was told from every other patch. The refusal of such a patch was not seen with the program.
+ * was told from every other patch. Tried again on 2026-12-28, with the refusal: the patch of
+ * the policy file was stopped before the file was changed, and the agent told the user which
+ * change it had wanted to make. The page does not say that a refusal comes before the change.
+ * The program showed it.
  *
  * For a call that passes it prints nothing, and the call goes on as it would have.
  */

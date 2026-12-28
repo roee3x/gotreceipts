@@ -7,6 +7,9 @@ name: Audit
 # record, and its signed approval where the policy asked for one? It stops nothing,
 # because the merge has already happened. A merge that went around the tool, for example
 # through the merge button on GitHub, turns this run red.
+#
+# One merge it does not catch. GitHub runs this file, and builds the tool, from the commit
+# that was pushed. So a merge that changes the audit itself decides what the audit says.
 on:
   push:
     branches:
