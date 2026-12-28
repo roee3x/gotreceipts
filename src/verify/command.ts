@@ -1,10 +1,10 @@
-import { proofOf, rulesFor } from '../door/judge.ts';
-import { approvalAdvice, approvalLines, approvalNotChecked, policyLines, recordButNoApproval, recordLines } from '../door/report.ts';
+import { approvalAtTheDoor, proofOf, rulesFor } from '../door/judge.ts';
+import { approvalAdvice, approvalLines, approvalNotChecked, fetchAdvice, policyLines, recordButNoApproval, recordLines } from '../door/report.ts';
 import { EXIT, type ExitCode } from '../exit-codes.ts';
 import { currentBranch, repoRoot, shortId } from '../git.ts';
 import type { Io } from '../main.ts';
 import { commitAskedFor, readOptions } from '../options.ts';
-import { knownTarget } from '../policy/committed.ts';
+import { knownTarget, whyNotANewBranch } from '../policy/committed.ts';
 import { chooseLevel, targetBranch } from '../policy/level.ts';
 
 export const VERIFY_USAGE = [
@@ -25,6 +25,10 @@ export const VERIFY_USAGE = [
   '  clone last saw it. What the commit did to its own copy of gotreceipts.json does not count.',
   '  With --level, or for a branch that does not exist yet, it is the policy in the commit itself.',
   '  Only a committed policy is read, never the file in the folder.',
+  '',
+  '  A branch that this clone does not know, and that a remote holds, is not a new branch. The',
+  '  remote is asked, and then the answer is "could not run", with the git command that fetches',
+  '  the branch. A job in CI needs the target branch in its clone.',
   '',
   'Options:',
   '  -h, --help        Show this help',
@@ -52,10 +56,19 @@ export async function verifyCommand(args: readonly string[], io: Io): Promise<Ex
   if (!asked.ok) return cannotRun(asked.reason);
   const { commit } = asked;
 
-  // The question. The branch is found the way this clone last saw it: "verify" works without a network.
+  // The question. The branch is found the way this clone last saw it: then "verify" needs no network.
   const checkedOut = currentBranch(root);
   const branch = targetBranch(options, checkedOut);
-  const rules = rulesFor(root, commit, branch === undefined ? undefined : knownTarget(root, branch));
+  const target = branch === undefined ? undefined : knownTarget(root, branch);
+
+  // A branch this clone does not know is a new one only when no remote holds it. Else the commit
+  // would be judged by the policy it brought, and that is the one answer this door must not give.
+  if (target !== undefined && target.commit === undefined) {
+    const notNew = whyNotANewBranch(root, target.branch);
+    if (notNew !== undefined) return cannotRun(notNew);
+  }
+
+  const rules = rulesFor(root, commit, target);
   if (!rules.ok) return cannotRun(...rules.errors);
 
   const chosen = chooseLevel(rules.policy, options, checkedOut);
@@ -70,19 +83,22 @@ export async function verifyCommand(args: readonly string[], io: Io): Promise<Ex
   io.out(`gotreceipts verify: commit ${shortCommit} needs level ${level}`);
   for (const line of [...policyLines(rules.source), ...recordLines(proof), ...approvalLines(approval)]) io.out(`  ${line}`);
 
-  const lacksApproval = approval.kind === 'refused' && branch !== undefined;
+  const atTheDoor = approvalAtTheDoor(approval);
+  const lacksApproval = atTheDoor.is === 'lacking' && branch !== undefined;
   const advice = lacksApproval ? approvalAdvice({ commit, branch }) : [];
 
   if (!record.ok) {
     io.out(`VERDICT: REFUSED (${record.summary})`);
     for (const line of advice) io.out(line);
     // The advice repeats how the level was asked for, so the gate reads the same policy as this did.
-    // It is the last line: the record is what the reader can make themselves.
+    // It comes after the approval's advice: the record is what the reader can make themselves.
+    // Where records travel, one more line follows: the record may be on the remote already.
     const how = options.level !== undefined ? ` --level ${options.level}` : options.for !== undefined ? ` --for ${options.for}` : '';
     io.out(`To make a record: gotreceipts gate${how}`);
+    if (rules.policy.travel === true) io.out(fetchAdvice(commit));
     return EXIT.REFUSED;
   }
-  if (approval.kind === 'cannot-check') return cannotRun(approvalNotChecked(approval.reason));
+  if (atTheDoor.is === 'unchecked') return cannotRun(approvalNotChecked(atTheDoor.reason));
   if (lacksApproval) {
     io.out(`VERDICT: REFUSED (${recordButNoApproval(commit, branch)})`);
     for (const line of advice) io.out(line);

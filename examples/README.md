@@ -34,6 +34,7 @@ node scripts/try-examples.ts
 - `node scripts/try-examples.ts <name>` tries one sample.
 - `--without <name>` leaves one out, for a sample whose tools are not on the machine. The last line names every sample that was not tried.
 - The tools of a sample must be on the machine: the script installs the sample's dependencies, not the tools themselves. Each sample's own page says what it needs. For `python-docker` that is Docker, running, and nothing else.
+- The `python` sample installs its tools into the Python that is active, with `pip`. That changes your own Python. Switch a virtual environment on first, or leave the sample out with `--without python`.
 
 CI tries every sample it has the tools for, on every push and every pull request.
 

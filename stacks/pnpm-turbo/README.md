@@ -42,7 +42,7 @@ Turborepo has two ways to end with exit code 0 although nothing was checked. Eac
 
 Raise `atLeast` to the number of tasks your project really has. Then a package that loses its `test` script is noticed too.
 
-The number counts tasks, not tests. How many tests ran inside a task is the business of your test runner. If it can end with exit code 0 and no tests, tighten the `test` script of that package.
+The number counts tasks, not tests. See [What it does not do](#what-it-does-not-do).
 
 ## Protected files
 
@@ -54,6 +54,8 @@ These files decide what the four commands really do: `turbo.json` says what a ta
 
 The price: `package.json` also holds the dependencies, so adding a package needs a signature too. If that is too much for your project, take the two `package.json` lines out, and know that the scripts are then open.
 
+The lock file, `pnpm-lock.yaml`, is not in the list, and it is the file that decides which code `pnpm install` downloads. To protect it, add `"pnpm-lock.yaml"` to `protected`. Then an update that changes only the lock file needs a signature too.
+
 ## What it needs
 
 - pnpm and Node on the machine, and the dependencies installed: `pnpm install`.
@@ -62,6 +64,7 @@ The price: `package.json` also holds the dependencies, so adding a package needs
 
 ## What it does not do
 
+- It does not count tests. A package whose tests were all deleted still passes, if its test runner ends with exit code 0 on zero tests. `node --test` does. To close that, give the package a `test` script that fails when no test ran.
 - It does not install the dependencies. A gate that changes `node_modules` would test something else than the commit.
 - It does not look into the tasks. A `lint` script that is `echo ok` passes. Protecting `package.json` is what stands against that.
 - It does not use Turborepo's remote cache, and does not switch it off for your other runs. `--force` applies to the gate's runs only.

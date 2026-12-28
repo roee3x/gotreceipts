@@ -66,6 +66,15 @@ export function gateAdvice(branch: string, commit: string, checkedOut: string | 
   return `gotreceipts gate --for ${branch}${commit === checkedOut ? '' : `   (with commit ${shortId(commit)} checked out)`}`;
 }
 
+/**
+ * One more line under that advice, for a policy that says records travel. The record may exist
+ * already: made on another machine, or in CI, and sent to the remote. The doors that say this
+ * look in the clone only. "merge" does not say it: it asks the remote itself, first.
+ */
+export function fetchAdvice(commit: string): string {
+  return `Made on another machine? gotreceipts fetch ${shortId(commit)}`;
+}
+
 // --- step 4: the approval ---
 
 function needed(reasons: readonly string[]): string {

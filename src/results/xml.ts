@@ -1,3 +1,5 @@
+import { withoutMark } from '../read-text.ts';
+
 /**
  * The tags of an XML text, and nothing more.
  *
@@ -49,7 +51,7 @@ const NAME = /[^\s/>=]+/y;
 const SPACE = /\s*/y;
 
 /** Reads every tag of an XML text, in order. */
-export function scanTags(text: string): Scan {
+export function scanTags(written: string): Scan {
   const tags: Tag[] = [];
   /** The elements that are open at this point, the innermost last. */
   const open: string[] = [];
@@ -57,7 +59,8 @@ export function scanTags(text: string): Scan {
   const refuse = (problem: string): Scan => ({ ok: false, problem });
 
   // Some programs put an invisible mark in front of the text. It is not part of the XML.
-  let at = text.startsWith('﻿') ? 1 : 0;
+  const text = withoutMark(written);
+  let at = 0;
 
   for (;;) {
     at = text.indexOf('<', at);

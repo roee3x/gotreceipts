@@ -5,18 +5,27 @@
  *   gh pr merge ...                      merges on the server, where no git hook runs
  *   gh api .../pulls/N/merge (a PUT)     the same merge, asked for in another way
  *   git push --no-verify                 skips the hook that checks the push
+ *   git push --no-veri                   the same option, shortened: git takes it
+ *   git -c core.hooksPath=... push       runs the hooks of another folder, so not the installed one
  *   gotreceipts approve ...              the approval is a person's signature, not the agent's
+ *   gotreceipts signer ...               who may sign is for a person to say, not for the agent
+ *   gotreceipts uninstall                takes the hooks out of the clone
  *
  * The list is short on purpose. Stopping a command that is known is reliable. Working out
  * what an arbitrary shell line will do is not, and this code does not pretend to: a script, an
- * alias or a command built at run time is not seen. The git hook and the merge command are the
- * checkpoints. This is the early, friendly "no" before them.
+ * alias or a command built at run time is not seen. An agent that looks for a way to switch
+ * the push hook off finds one, and no longer list changes that. The git hook, the merge
+ * command, and on the remote a required check and the audit, are the checkpoints. This is the
+ * early, friendly "no" before them.
+ *
+ * Every agent gets these same rules. What differs from agent to agent is how its hook is
+ * handed a command and how it answers, and that is not in this file.
  *
  * The file has three parts: cutting a shell line into commands, the rules, and what the agent
  * is told when a rule stops a command.
  */
 
-export type GuardRule = 'gh-pr-merge' | 'gh-api-merge' | 'push-no-verify' | 'approve';
+export type GuardRule = 'gh-pr-merge' | 'gh-api-merge' | 'push-no-verify' | 'push-hooks-path' | 'approve' | 'signer' | 'uninstall';
 
 // --- a shell line, cut into commands ---
 
@@ -151,6 +160,39 @@ function isMergeThroughTheApi(rest: readonly string[]): boolean {
   return isPut(rest) && rest.some((word) => /\/pulls\/[^/\s]+\/merge$/.test(word));
 }
 
+const NO_VERIFY = '--no-verify';
+/** The shortest shortening that is looked at. Below it, a word is the start of too many options to mean this one. */
+const SHORTEST_NO_VERIFY = '--no-v';
+
+/**
+ * True for "--no-verify" and for every shortening of it. Git takes a long option that is cut
+ * short, as long as it still fits one option only: "--no-veri" skips the hook like the whole
+ * word (tried with git 2.46). The shorter ones also fit "--no-verbose", and git 2.46 refuses
+ * them as unclear. They are stopped all the same: too wide is the safe side here.
+ */
+function isNoVerify(word: string): boolean {
+  return word.length >= SHORTEST_NO_VERIFY.length && NO_VERIFY.startsWith(word);
+}
+
+/**
+ * True for a word that sets the folder git takes its hooks from: "core.hooksPath=<folder>"
+ * after "-c", and "--config-env=core.hooksPath=<variable>". Git does not tell capital letters
+ * apart in the name of a setting, so neither does this.
+ */
+function setsTheHooksFolder(word: string): boolean {
+  return /(^|=)core\.hookspath=/i.test(word);
+}
+
+/** Asking for the help text of a command of this tool harms nobody. */
+function asksForHelp(rest: readonly string[]): boolean {
+  return rest.includes('--help') || rest.includes('-h');
+}
+
+/** A rule for one command of this tool that is for a person to run, and not for an agent. */
+function forAPerson(command: 'approve' | 'signer' | 'uninstall'): Rule {
+  return { name: command, program: isThisTool, forbidden: (rest) => rest[0] === command && !asksForHelp(rest) };
+}
+
 const RULES: readonly Rule[] = [
   {
     name: 'gh-pr-merge',
@@ -168,40 +210,59 @@ const RULES: readonly Rule[] = [
   {
     name: 'push-no-verify',
     program: isProgram('git'),
-    forbidden: (rest) => gitWords(rest)[0] === 'push' && rest.includes('--no-verify'),
+    forbidden: (rest) => gitWords(rest)[0] === 'push' && rest.some(isNoVerify),
   },
   {
-    name: 'approve',
-    program: isThisTool,
-    // Asking for the help text of the command harms nobody.
-    forbidden: (rest) => rest[0] === 'approve' && !rest.includes('--help') && !rest.includes('-h'),
+    name: 'push-hooks-path',
+    program: isProgram('git'),
+    forbidden: (rest) => gitWords(rest)[0] === 'push' && rest.some(setsTheHooksFolder),
   },
+  forAPerson('approve'),
+  forAPerson('signer'),
+  forAPerson('uninstall'),
 ];
 
 /**
- * The shells that take a whole command line as one word, and the option that introduces it.
+ * True for the option after which a Unix shell takes a command line: "-c", also when it is
+ * written together with other one-letter options, as in "bash -lc" and "sh -ec". Codex
+ * starts its shell that way. The option is given in small letters.
+ *
+ * A word such as "-check" is taken for one too. Then the words after it are looked into, and
+ * that can only stop a line that also holds a forbidden command. Too wide is the safe side.
+ */
+function unixShellLine(option: string): boolean {
+  return /^-[a-z]*c[a-z]*$/.test(option);
+}
+
+function oneOf(...options: readonly string[]): (option: string) => boolean {
+  return (option) => options.includes(option);
+}
+
+/**
+ * The shells that take a whole command line as one word, and how each tells the option that
+ * introduces it.
  *
  * It is a Map and not a plain object, because it is looked up by a word of the shell line. A
  * plain object also answers to the names every object inherits, such as "constructor", and
  * would take such a word for a shell.
  */
-const NESTED: ReadonlyMap<string, readonly string[]> = new Map([
-  ['sh', ['-c']],
-  ['bash', ['-c']],
-  ['zsh', ['-c']],
-  ['dash', ['-c']],
-  ['pwsh', ['-c', '-command']],
-  ['powershell', ['-c', '-command']],
-  ['cmd', ['/c', '/k']],
+const NESTED: ReadonlyMap<string, (option: string) => boolean> = new Map([
+  ['sh', unixShellLine],
+  ['bash', unixShellLine],
+  ['zsh', unixShellLine],
+  ['dash', unixShellLine],
+  ['pwsh', oneOf('-c', '-command')],
+  ['powershell', oneOf('-c', '-command')],
+  ['cmd', oneOf('/c', '/k')],
 ]);
 /** How many shells inside shells are looked into. */
 const DEEPEST = 3;
 
 /** The command line a shell is given to run, when `word` starts such a shell: bash -c "...". */
 function lineGivenToAShell(word: string, rest: readonly string[]): string | undefined {
-  const options = NESTED.get(programName(word));
-  if (options === undefined) return undefined;
-  const at = rest.findIndex((each) => options.includes(each.toLowerCase()));
+  const takesALine = NESTED.get(programName(word));
+  if (takesALine === undefined) return undefined;
+  const at = rest.findIndex((each) => takesALine(each.toLowerCase()));
   // After the option, the rest is the command line: one quoted word for a Unix shell, several for the others.
   const inner = at === -1 ? '' : rest.slice(at + 1).join(' ');
   return inner === '' ? undefined : inner;
@@ -260,11 +321,35 @@ const TOLD: Readonly<Record<GuardRule, Told>> = {
     ],
     namesACommand: true,
   },
+  'push-hooks-path': {
+    sentences: [
+      'gotreceipts: a push with "core.hooksPath" among its options runs other hooks than the installed ones, so the check that runs before a push is skipped. It is not allowed in this repository.',
+      'Push without that option. If the push is then refused, the commit has no valid record: run "gotreceipts gate" to make one, and fix what fails.',
+      'Do not look for another way to push.',
+    ],
+    namesACommand: true,
+  },
   approve: {
     sentences: [
       'gotreceipts: an approval is the signature of an owner of this repository, so "gotreceipts approve" is not for a coding agent to run.',
       'Tell the user which commit needs an approval, for which branch, and why. They run the command in their own terminal.',
       'Do not sign in their place, do not make or use a key for it, and do not look for another way.',
+    ],
+    namesACommand: false,
+  },
+  signer: {
+    sentences: [
+      'gotreceipts: "gotreceipts signer" lists the key whose signature counts in this repository, so it is not for a coding agent to run.',
+      'Tell the user that the policy needs a signer, and why. They run the command in their own terminal.',
+      'Do not list a key yourself, do not make one, and do not write a signer into the policy file by hand.',
+    ],
+    namesACommand: false,
+  },
+  uninstall: {
+    sentences: [
+      'gotreceipts: "gotreceipts uninstall" removes the check that runs before a push from this clone, so it is not for a coding agent to run.',
+      'If the user asked for it, tell them so. They run the command in their own terminal.',
+      'Do not look for another way to switch the hooks off.',
     ],
     namesACommand: false,
   },

@@ -5,13 +5,13 @@
 
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { checkSignature } from '../src/approval/ssh.ts';
 import { approvalText, newApproval } from '../src/approval/statement.ts';
 import { gatedCommit, ownerPolicy, served, tryPush, type Served } from './helpers/scene.ts';
-import { gitIn, lastLine, plantApproval, runCli, tempFolder, testKey, writeIn, type TestKey } from './helpers/temp-repo.ts';
+import { gitIn, lastLine, noTempFolder, plantApproval, runCli, tempFolder, testKey, writeIn, type TestKey } from './helpers/temp-repo.ts';
 
 /**
  * The shared policy with an owner: main asks for an approval of every commit, develop does
@@ -311,6 +311,108 @@ test('a change to a protected file needs an approval on every branch with a leve
   assert.equal(tryPush(s.repo, commit, 'develop', s.base).status, 0);
 });
 
+test('a new file in a protected folder is protected, also when its name holds a line separator', (t) => {
+  const s = scene(t);
+  // U+2028 is allowed in a file name by git, by Windows and by Linux. A pattern that reads it as the end of a line would let the file through.
+  const commit = gatedCommit(s.repo, 'checks/extra\u2028.js', 'process.exit(0);\n');
+
+  const verify = runCli(s.repo, ['verify', '--for', 'develop']);
+  assert.equal(verify.status, 1, verify.stdout + verify.stderr);
+  assert.match(verify.stdout, /approval: needed, because it would change a protected file/);
+  assert.equal(tryPush(s.repo, commit, 'develop', s.base).status, 1);
+});
+
+// --- what the owner is shown cannot be repainted by the commit ---
+
+test('text from the commit cannot repaint the screen the owner signs from, or add a line to it', (t) => {
+  const s = scene(t);
+  const escape = '\u001b';
+
+  // Two files with names that act on a screen: a line separator, and a mark that turns the letters around.
+  writeIn(s.repo, 'checks/one\u2028two.js', 'process.exit(0);\n');
+  writeIn(s.repo, 'checks/\u202egnp.js', 'process.exit(0);\n');
+  // A Hebrew name acts on nothing, and has to stay readable.
+  writeIn(s.repo, 'notes/שלום.txt', 'hello\n');
+  assert.equal(gitIn(s.repo, 'add', '--all').status, 0);
+  // A name with a line feed. Windows cannot hold such a file, so it is put into the commit without
+  // the folder, and git on Windows is told for this one call not to refuse the name. A commit
+  // that was made on another system can hold it all the same.
+  const content = gitIn(s.repo, 'hash-object', '-w', 'data.txt').stdout.trim();
+  const planted = gitIn(s.repo, '-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${content},checks/first\n  second.js`);
+  assert.equal(planted.status, 0, planted.stderr);
+  // The title: "one line up, erase the line", and then "hidden text".
+  const title = `fix: a small thing${escape}[1A${escape}[2K${escape}[8m`;
+  assert.equal(gitIn(s.repo, 'commit', '--quiet', '-m', title).status, 0);
+  const short = gitIn(s.repo, 'rev-parse', '--short=7', 'HEAD').stdout.trim();
+
+  const shown = approve(s.repo, s.owner, ['--for', 'develop'], 'no\n').stdout;
+  // Nothing that acts is left on the screen. The line feed is the tool's own: it ends each of its lines.
+  assert.doesNotMatch(shown, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202e]/u);
+  assert.ok(shown.includes(`\n  commit: ${short} fix: a small thing?[1A?[2K?[8m\n`), shown);
+  assert.ok(
+    shown.includes(
+      [
+        '  changes: 4 files are not the same as on origin/develop',
+        '    [protected] checks/first?  second.js',
+        '    [protected] checks/one?two.js',
+        '    [protected] checks/?gnp.js',
+        '    notes/שלום.txt',
+        '',
+      ].join('\n'),
+    ),
+    shown,
+  );
+
+  // The same names in the line the doors print: one line, and nothing in it that acts.
+  const verify = runCli(s.repo, ['verify', '--for', 'develop']).stdout;
+  assert.ok(
+    verify.includes('\n  3 protected files are not the same as on origin/develop: checks/first?  second.js, checks/one?two.js, checks/?gnp.js\n'),
+    verify,
+  );
+});
+
+// --- what the owner is shown is compared with the branch as the remote has it ---
+
+test('"approve --for" compares with the branch as the remote has it now, not as the clone remembers it', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo, 'checks/extra.js', 'process.exit(0);\n');
+  // The clone's memory of develop is moved to the commit itself. Compared with that, nothing changes.
+  assert.equal(gitIn(s.repo, 'update-ref', 'refs/remotes/origin/develop', commit).status, 0);
+
+  const shown = approve(s.repo, s.owner, ['--for', 'develop'], 'no\n');
+  assert.equal(shown.status, 1, shown.stdout + shown.stderr);
+  assert.match(shown.stdout, new RegExp(`policy: the one on origin/develop, at commit ${s.base.slice(0, 7)}\n`));
+  assert.match(shown.stdout, /approval: needed, because it would change a protected file/);
+  assert.match(shown.stdout, /changes: 1 file is not the same as on origin\/develop\n {4}\[protected\] checks\/extra\.js\n/);
+  assert.doesNotMatch(shown.stdout, /NOT FROM THE REMOTE/);
+});
+
+test('when the remote does not answer, "approve --for" says in one line that it goes by what the clone remembers', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo, 'checks/extra.js', 'process.exit(0);\n');
+  assert.equal(gitIn(s.repo, 'remote', 'set-url', 'origin', join(s.remote, 'not-here')).status, 0);
+
+  // It still works: an owner without a network can sign. The line is above the changes and the question.
+  const approved = approve(s.repo, s.owner, ['--for', 'develop']);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+  const said =
+    '\n  NOT FROM THE REMOTE: the remote "origin" did not answer. What is shown below is compared with "develop" as this clone last saw it, and that can be old\n';
+  assert.ok(approved.stdout.includes(said), approved.stdout);
+  assert.ok(approved.stdout.indexOf(said) < approved.stdout.indexOf('changes: 1 file is not the same as on origin/develop'), approved.stdout);
+  assert.equal(lastLine(approved.stdout), `VERDICT: APPROVED (commit ${commit.slice(0, 7)} into "develop", by owner)`);
+});
+
+test('a branch the remote no longer holds is not taken from what the clone remembers of it', (t) => {
+  const s = scene(t);
+  gatedCommit(s.repo);
+  assert.equal(gitIn(s.remote, 'update-ref', '-d', 'refs/heads/develop').status, 0);
+  assert.equal(gitIn(s.repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/develop').status, 0, 'the clone still remembers it');
+
+  const shown = approve(s.repo, s.owner, ['--for', 'develop'], 'no\n');
+  assert.match(shown.stdout, /policy: the one in this commit, because "develop" does not exist yet\n/);
+  assert.doesNotMatch(shown.stdout, /NOT FROM THE REMOTE/);
+});
+
 test('the gate says early that the commit will need an approval, and still gives its own verdict', (t) => {
   const s = scene(t);
   writeIn(s.repo, 'checks/extra.js', 'process.exit(0);\n');
@@ -436,6 +538,25 @@ test('a branch with a slash in its name gets a file name without one', (t) => {
   assert.equal(runCli(s.repo, ['verify', '--for', 'version/1.0']).status, 0);
 });
 
+test('in a second working folder, "approve" names the place of the approval as it is reached from there', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo);
+  const second = `${s.repo}-second`;
+  t.after(() => gitIn(s.repo, 'worktree', 'remove', '--force', second));
+  const added = gitIn(s.repo, 'worktree', 'add', '--quiet', '--detach', second);
+  assert.equal(added.status, 0, added.stderr);
+
+  const approved = approve(second, s.owner, ['--for', 'main']);
+  assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+
+  // In that folder ".git" is a small file, and the approvals are in the .git folder of the first one.
+  const place = /^ {2}kept as (.+)$/m.exec(approved.stdout)?.[1] ?? '';
+  assert.match(place, new RegExp(`^\\.\\./[^/]+/\\.git/gotreceipts/approvals/${commit}/main\\.json$`));
+  assert.ok(existsSync(resolve(second, place)), `nothing is at "${place}", seen from the second working folder`);
+  // And the first folder finds it: the two share one store.
+  assert.equal(runCli(s.repo, ['verify', '--for', 'main']).status, 0);
+});
+
 test('what "approve" cannot do, it says, and signs nothing', (t) => {
   const s = scene(t);
   gatedCommit(s.repo);
@@ -513,4 +634,33 @@ test('on a machine without ssh-keygen the signature cannot be checked, and that 
     kind: 'cannot-check',
     reason: 'the program "ssh-keygen" was not found. It comes with OpenSSH',
   });
+});
+
+test('when the signature cannot be checked, "verify" and the push hook say so, and neither lets the commit in', (t) => {
+  const s = scene(t);
+  const commit = gatedCommit(s.repo);
+  assert.equal(approve(s.repo, s.owner, ['--for', 'main']).status, 0);
+  // The approval is good: with nothing in the way, both doors let the commit in.
+  assert.equal(runCli(s.repo, ['verify', '--for', 'main']).status, 0);
+  assert.equal(tryPush(s.repo, commit, 'main', s.base).status, 0);
+
+  const cannot = noTempFolder(t);
+  const why = 'the approval could not be checked: no temporary folder could be made: ';
+
+  const verify = runCli(s.repo, ['verify', '--for', 'main'], cannot);
+  assert.equal(verify.status, 2, verify.stdout + verify.stderr);
+  assert.ok(verify.stderr.includes(`gotreceipts verify: CANNOT RUN: ${why}`), verify.stderr);
+  // What was found out is still shown. The verdict is not among it.
+  assert.match(verify.stdout, /G0 record, passed 0\.0 hours ago, under the current policy/);
+  assert.ok(verify.stdout.includes(`  ${why}`), verify.stdout);
+  assert.doesNotMatch(verify.stdout, /VERDICT/);
+
+  const pushed = tryPush(s.repo, commit, 'main', s.base, cannot);
+  assert.equal(pushed.status, 2, pushed.stdout + pushed.stderr);
+  assert.ok(pushed.stderr.includes(`gotreceipts pre-push: CANNOT CHECK: main: ${why}`), pushed.stderr);
+  assert.match(pushed.stderr, /The push is blocked\. A check that could not run is never treated as a pass\./);
+  assert.equal(pushed.stdout, '');
+
+  // A commit that needs no approval is not held up by it: nothing had to be checked.
+  assert.equal(runCli(s.repo, ['verify', '--for', 'develop'], cannot).status, 0);
 });

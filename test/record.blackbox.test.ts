@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { gitIn, runCli, tempRepo, writeIn } from './helpers/temp-repo.ts';
@@ -172,4 +172,25 @@ test('a second worktree of the repository writes its records to the same shared 
   const commit = head(worktree);
   const record = readRecord(repo, commit, 'G0');
   assert.equal(record['branch'], 'feature/other');
+});
+
+test('in a second worktree, the gate names the place of the record as it is reached from there', (t) => {
+  const repo = tempRepo(t, { policy: POLICY });
+  const worktree = `${repo}-worktree`;
+  t.after(() => gitIn(repo, 'worktree', 'remove', '--force', worktree));
+  const added = gitIn(repo, 'worktree', 'add', '--quiet', '-b', 'feature/other', worktree);
+  assert.equal(added.status, 0, added.stderr);
+
+  const result = runCli(worktree, ['gate']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+
+  // In a second worktree ".git" is a small file, and the records are in the .git folder of the first one.
+  const place = /^Record: (.+)$/m.exec(result.stdout)?.[1] ?? '';
+  assert.match(place, new RegExp(`^\\.\\./[^/]+/\\.git/gotreceipts/records/${head(worktree)}/G0\\.json$`));
+  assert.ok(existsSync(resolve(worktree, place)), `nothing is at "${place}", seen from the second worktree`);
+
+  // The place is counted from the top of the worktree, also when the gate is started in a folder below it.
+  const fromBelow = runCli(join(worktree, 'checks'), ['gate']);
+  assert.equal(fromBelow.status, 0, fromBelow.stdout + fromBelow.stderr);
+  assert.equal(/^Record: (.+)$/m.exec(fromBelow.stdout)?.[1], place);
 });

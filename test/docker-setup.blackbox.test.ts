@@ -9,9 +9,12 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { parsePolicy } from '../src/policy/parse.ts';
-import { lastLine, runCli, tempFolder, tempRepo, writeIn } from './helpers/temp-repo.ts';
+import { homeWith, lastLine, runCli, tempFolder, tempRepo, writeIn } from './helpers/temp-repo.ts';
 
 const fakeDocker = fileURLToPath(new URL('./helpers/fake-docker.ts', import.meta.url));
+
+/** A machine on which Claude Code is used. Every other test here runs on one with no coding agent. */
+const WITH_CLAUDE_CODE = homeWith('.claude');
 
 /** The policy of a stack, as it ships with the tool. */
 function shippedPolicy(stack: string): string {
@@ -163,7 +166,8 @@ test('doctor has no line about Docker, and does not ask it, when the policy has 
 
 test('doctor counts the files of the image among those the agent is asked about, and install is not held up by Docker', (t) => {
   const repo = tempRepo(t, { policy: { ...WITH_IMAGE, protected: ['ci'] } });
-  const env = standIn(t, { noServer: 'Cannot connect to the Docker daemon.' });
+  // The line this test reads is about what a coding agent is asked, so its machine has one.
+  const env = { ...standIn(t, { noServer: 'Cannot connect to the Docker daemon.' }), ...WITH_CLAUDE_CODE };
   assert.equal(runCli(repo, ['install'], env).status, 0);
 
   const report = runCli(repo, ['doctor'], env);

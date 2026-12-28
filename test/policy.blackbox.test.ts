@@ -1,14 +1,9 @@
 // Outside-in tests for "gotreceipts policy".
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const cliPath = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+import { gitIn, runCli, tempFolder, writeIn, type RunResult } from './helpers/temp-repo.ts';
 
 const VALID_POLICY = {
   schema: 1,
@@ -22,23 +17,26 @@ const VALID_POLICY = {
   ],
 };
 
-/** Makes a temporary git repository and removes it when the test ends. */
+/** Makes an empty git repository in a temporary folder, and removes it when the test ends. */
 function sandbox(t: TestContext): string {
-  const base = mkdtempSync(join(tmpdir(), 'gotreceipts-policy-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
-  const init = spawnSync('git', ['init', '--quiet'], { cwd: base, encoding: 'utf8' });
+  const repo = tempFolder(t, 'policy');
+  const init = gitIn(repo, 'init', '--quiet');
   assert.equal(init.status, 0, init.stderr);
-  return base;
+  return repo;
 }
 
-function run(cwd: string, args: string[] = []): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [cliPath, 'policy', ...args], { cwd, encoding: 'utf8' });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+function run(cwd: string, args: string[] = []): RunResult {
+  return runCli(cwd, ['policy', ...args]);
+}
+
+/** The valid policy with other tiers, written as the policy of `repo`. */
+function withTiers(repo: string, tiers: ReadonlyArray<{ branch: string; level: string }>): void {
+  writeIn(repo, 'gotreceipts.json', JSON.stringify({ ...VALID_POLICY, tiers }));
 }
 
 test('a valid policy exits 0 and shows the levels, the branches and the policy id', (t) => {
   const repo = sandbox(t);
-  writeFileSync(join(repo, 'gotreceipts.json'), JSON.stringify(VALID_POLICY, null, 2));
+  writeIn(repo, 'gotreceipts.json', JSON.stringify(VALID_POLICY, null, 2));
 
   const result = run(repo);
   assert.equal(result.status, 0, result.stderr);
@@ -53,11 +51,53 @@ test('a valid policy exits 0 and shows the levels, the branches and the policy i
 
 test('the policy is found from a subfolder of the repository', (t) => {
   const repo = sandbox(t);
-  writeFileSync(join(repo, 'gotreceipts.json'), JSON.stringify(VALID_POLICY));
-  const deep = join(repo, 'src', 'deep');
-  mkdirSync(deep, { recursive: true });
+  writeIn(repo, 'gotreceipts.json', JSON.stringify(VALID_POLICY));
+  writeIn(repo, 'src/deep/file.txt', 'anything\n');
 
-  assert.equal(run(deep).status, 0);
+  assert.equal(run(join(repo, 'src', 'deep')).status, 0);
+});
+
+test('a tier below a bare "*" is never used, and "policy" says so without calling the policy invalid', (t) => {
+  const repo = sandbox(t);
+  withTiers(repo, [
+    { branch: 'main', level: 'G1' },
+    { branch: '*', level: 'G0' },
+    { branch: 'release/*', level: 'G1' },
+    { branch: 'hotfix', level: 'G1' },
+  ]);
+
+  const result = run(repo);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /The policy is valid\./);
+  const lines = result.stdout.split('\n');
+  const at = lines.indexOf('  hotfix     G1');
+  assert.notEqual(at, -1, result.stdout);
+  // The note stands right under the list it is about.
+  assert.deepEqual(lines.slice(at + 1, at + 3), [
+    '  Note: "release/*" and "hotfix" are never used. They stand below "*", which fits every branch,',
+    '  and the first line that fits a branch decides. Move "*" to the end.',
+  ]);
+});
+
+test('one tier below a bare "*" is named alone, and a policy that ends with "*" gets no note', (t) => {
+  const repo = sandbox(t);
+  withTiers(repo, [
+    { branch: '*', level: 'G0' },
+    { branch: 'main', level: 'G1' },
+  ]);
+  const one = run(repo);
+  assert.equal(one.status, 0, one.stderr);
+  assert.match(one.stdout, /\n {2}Note: "main" is never used\. It stands below "\*", which fits every branch,\n {2}and the first line that fits a branch decides\. Move "\*" to the end\.\n/);
+
+  // The order every ready-made policy has. A pattern that only holds a "*" is not a bare one.
+  withTiers(repo, [
+    { branch: 'feature/*', level: 'G0' },
+    { branch: 'main', level: 'G1' },
+    { branch: '*', level: 'G0' },
+  ]);
+  const none = run(repo);
+  assert.equal(none.status, 0, none.stderr);
+  assert.doesNotMatch(none.stdout, /Note:|never used/);
 });
 
 test('a missing policy file is "could not run"', (t) => {
@@ -74,7 +114,7 @@ test('a policy with errors is "could not run", and every error is listed with it
   broken['levels'][0].checks[0].run = 'npm run build | tee log.txt';
   broken['tiers'][1].level = 'G7';
   broken['surprise'] = true;
-  writeFileSync(join(repo, 'gotreceipts.json'), JSON.stringify(broken));
+  writeIn(repo, 'gotreceipts.json', JSON.stringify(broken));
 
   const result = run(repo);
   assert.equal(result.status, 2);
@@ -86,17 +126,27 @@ test('a policy with errors is "could not run", and every error is listed with it
 
 test('--file reads a policy from another place', (t) => {
   const repo = sandbox(t);
-  const elsewhere = join(repo, 'config', 'other.json');
-  mkdirSync(dirname(elsewhere), { recursive: true });
-  writeFileSync(elsewhere, JSON.stringify(VALID_POLICY));
+  const elsewhere = writeIn(repo, 'config/other.json', JSON.stringify(VALID_POLICY));
 
   assert.equal(run(repo, ['--file', elsewhere]).status, 0);
+});
+
+test('a mistake in the file that --file names is reported under that name', (t) => {
+  const repo = sandbox(t);
+  // The policy of the folder is fine. The one that was asked for is not.
+  writeIn(repo, 'gotreceipts.json', JSON.stringify(VALID_POLICY));
+  writeIn(repo, 'config/other.json', JSON.stringify({ ...VALID_POLICY, surprise: true }));
+
+  const result = run(repo, ['--file', 'config/other.json']);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /CANNOT RUN: config\/other\.json: surprise: unknown setting/);
+  assert.doesNotMatch(result.stderr, /gotreceipts\.json/);
 });
 
 test('the same policy in a different layout has the same id', (t) => {
   const repo = sandbox(t);
   const id = (text: string): string => {
-    writeFileSync(join(repo, 'gotreceipts.json'), text);
+    writeIn(repo, 'gotreceipts.json', text);
     const result = run(repo);
     assert.equal(result.status, 0, result.stderr);
     return /Policy id: (\S+)/.exec(result.stdout)?.[1] ?? '';

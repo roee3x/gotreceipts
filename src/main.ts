@@ -14,7 +14,13 @@ import { readVersion } from './version.ts';
 import { verifyCommand } from './verify/command.ts';
 import { wordsCommand } from './words/command.ts';
 
-/** Where a command writes. Tests pass their own, so nothing is printed for real. */
+/**
+ * Where a command writes its own lines. Tests pass their own, so nothing is printed for real.
+ *
+ * One kind of text does not go through it: what a check, or the build of an image, prints
+ * while it runs. "gate" hands that to the screen directly, piece by piece as it arrives. So
+ * a test that calls the gate inside its own process does not catch that text here.
+ */
 export interface Io {
   out(line: string): void;
   err(line: string): void;
@@ -47,7 +53,7 @@ const COMMANDS: readonly Command[] = [
   { name: 'send', summary: 'Send the records and approvals of a commit to the remote', run: sendCommand },
   { name: 'signer', summary: 'Make an approval key, and list its public half in the policy. For a person, not an agent', run: signerCommand },
   { name: 'uninstall', summary: 'Remove the hooks again', run: uninstallCommand },
-  { name: 'verify', summary: 'Say whether a commit has a record that satisfies a gate level', run: verifyCommand },
+  { name: 'verify', summary: 'Say whether a commit has the record, and the approval, that a branch asks for', run: verifyCommand },
   { name: 'words', summary: 'Fail if a file, a file path or a commit message contains a private word', run: wordsCommand },
 ];
 

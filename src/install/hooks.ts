@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { git } from '../git.ts';
@@ -17,19 +17,64 @@ export function currentLauncher(): Launcher {
 
 export type HooksFolder =
   | { readonly kind: 'standard'; readonly folder: string }
-  /** Git was told to look for hooks somewhere else, usually a folder that is committed. */
-  | { readonly kind: 'custom'; readonly setting: string }
+  /**
+   * Git was told to look for hooks somewhere else, usually a folder that is committed.
+   * `setting` is what the setting says, and `folder` is the place it means.
+   */
+  | { readonly kind: 'custom'; readonly setting: string; readonly folder: string }
   | { readonly kind: 'unknown' };
 
-/** Finds the folder git reads hooks from in this repository. */
+/** Finds the folder git reads hooks from in this repository. Git says it, whatever the setting is. */
 export function findHooksFolder(root: string): HooksFolder {
-  const custom = git(['config', '--get', 'core.hooksPath'], root);
-  if (custom.ok && custom.stdout.trim() !== '') {
-    return { kind: 'custom', setting: custom.stdout.trim() };
-  }
   const path = git(['rev-parse', '--git-path', 'hooks'], root);
   if (!path.ok || path.stdout.trim() === '') return { kind: 'unknown' };
-  return { kind: 'standard', folder: resolve(root, path.stdout.trim()) };
+  const folder = resolve(root, path.stdout.trim());
+
+  const custom = git(['config', '--get', 'core.hooksPath'], root);
+  if (custom.ok && custom.stdout.trim() !== '') return { kind: 'custom', setting: custom.stdout.trim(), folder };
+  return { kind: 'standard', folder };
+}
+
+// --- a hook in a folder that is shared through git ---
+
+/**
+ * The hook file a person edits when git reads its hooks from a shared folder.
+ *
+ * It is the file of that name in the folder. One layout is different: husky points git at
+ * ".husky/_", a folder of files that husky makes itself and keeps out of git. Each of them
+ * runs the file of the same name one folder up, and that one is the file of the project.
+ * Tried with husky 9.1.7 on 2026-12-21.
+ */
+export function sharedHookFile(folder: string, name: HookName): string {
+  return basename(folder) === '_' ? join(dirname(folder), name) : join(folder, name);
+}
+
+/**
+ * True when a hook file holds a line that runs this tool for that hook, the way the line that
+ * "install" gives does. A line that is commented out does not count.
+ *
+ * This is a look at the text. It cannot say whether the line is reached when the hook runs.
+ */
+export function callsTheTool(text: string, name: HookName): boolean {
+  const call = new RegExp(`\\bgotreceipts\\s+hook\\s+${name}(?![\\w-])`);
+  return text.split(/\r?\n/).some((line) => !line.trimStart().startsWith('#') && call.test(line));
+}
+
+/** The shared hook a person edits, and whether it holds the line that calls the tool. */
+export interface SharedHook {
+  readonly file: string;
+  readonly calls: boolean;
+}
+
+export function readSharedHook(folder: string, name: HookName): SharedHook {
+  const file = sharedHookFile(folder, name);
+  let text = '';
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    // A file that is not there, or that cannot be read, holds no line.
+  }
+  return { file, calls: callsTheTool(text, name) };
 }
 
 export type HookState =
