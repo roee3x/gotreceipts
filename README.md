@@ -247,7 +247,7 @@ The same merge through `gh api` is stopped too, and so are `git push --no-verify
 | Agent | Its hook | Before it edits a protected file | Its skill | Tried |
 |---|---|---|---|---|
 | Claude Code | One entry in `.claude/settings.local.json` | The user is asked | `.claude/skills/gotreceipts/SKILL.md` | In daily use: this repo is built with it |
-| Codex | One entry in `.codex/hooks.json` | It cannot be made to ask, so the edit is refused | `.agents/skills/gotreceipts/SKILL.md` | With the program, version 0.180.0, for the commands. The refusal of an edit was not seen with the program |
+| Codex | One entry in `.codex/hooks.json` | It cannot be made to ask, so the edit is refused | `.agents/skills/gotreceipts/SKILL.md` | With the program, version 0.180.0 |
 | Antigravity | One entry in `.agents/hooks.json` | The user is asked | The same file as Codex | With its command-line program, versions 1.0.10 and 1.6.4 |
 | OpenCode | A plugin, `.opencode/plugins/gotreceipts.js` | It cannot be made to ask, so the edit is refused | The same file as Codex | With the program, versions 1.18.2 and 1.19.6 |
 
