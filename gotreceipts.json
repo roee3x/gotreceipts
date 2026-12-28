@@ -10,7 +10,7 @@
           "name": "tests",
           "run": "npm test",
           "timeoutMinutes": 10,
-          "expect": { "count": { "pattern": "run-tests: (\\d+) ran, 0 failed", "atLeast": 100 } }
+          "expect": { "count": { "pattern": "run-tests: (\\d+) ran, 0 failed", "atLeast": 600 } }
         }
       ]
     },
@@ -45,7 +45,7 @@
     { "branch": "bug/*", "level": "G0" }
   ],
   "record": { "maxAgeHours": 24 },
-  "protected": [".github/workflows", "scripts", ".npmrc", "package.json"],
+  "protected": [".github/workflows", "scripts", ".npmrc", "package.json", "package-lock.json"],
   "approval": {
     "signers": [
       { "name": "roee3x", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF/CRoZy2Eddm3Ui1raKduyy3IPK6KUjGt5BSd7/xdGY" }

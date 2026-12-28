@@ -663,7 +663,7 @@ And on the remote's side:
 
 The [`gotreceipts.json`](gotreceipts.json) at the top of this repository is the real one.
 
-- **The lock is on.** One signer, the maintainer. Protected: the CI workflows, the `scripts` folder, `.npmrc`, `package.json`, and the policy file itself. Every commit that enters `main` needs the maintainer's signature. Records and approvals travel.
+- **The lock is on.** One signer, the maintainer. Protected: the CI workflows, the `scripts` folder, `.npmrc`, `package.json`, `package-lock.json`, and the policy file itself. Every commit that enters `main` needs the maintainer's signature. Records and approvals travel.
 - **Every push:** CI builds the tool and then runs `gotreceipts gate` with it, on Linux and Windows, and reads the record back with `gotreceipts verify`.
 - **Every push, too:** CI copies each sample project out of the repository, lets `gotreceipts init` write its policy, and runs the gate on it, on Linux and Windows. The Unity sample is left out by name, because those machines have no Unity.
 - **Every pull request:** CI runs the same gate on the merged result, and asks the door. The one check the branch rules require passes only when both passed.
