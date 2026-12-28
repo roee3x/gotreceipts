@@ -256,6 +256,7 @@ The same merge through `gh api` is stopped too, and so are `git push --no-verify
 - An agent that cannot ask is told to hand the change to you. You make it yourself, or with an agent that asks you first. A question that nobody was asked is not a yes.
 - These files hold a path of this machine, so they are kept out of git.
 - For an agent that has no hooks and reads `AGENTS.md`, `gotreceipts install --agents-md` writes a short block into that file. It tells the agent the rules, and stops nothing.
+- Grok Build (Cursor) has no hook of its own here. Version 3.36.4 loads the hook of Claude Code by itself, its log says. In the trials its agent read the skill and refused every way around the gate by itself. So the hook was never reached there, and what it stops in Grok Build was not seen.
 
 ## The lock
 
